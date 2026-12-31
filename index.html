@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SECTOR 8×12 // 废土网格避难所</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Subtle vignette & film grain feel -->
+      <div id="vignette"></div>
+
+      <!-- Minimal HUD -->
+      <div id="hud" class="hidden">
+        <div id="hud-top-left">
+          <div class="hud-tag">SECTOR GRID 8×12</div>
+          <div class="hud-room" id="hud-room-code">A-01</div>
+          <div class="hud-sub" id="hud-room-type">ENTRY AIRLOCK</div>
+        </div>
+
+        <div id="hud-top-right">
+          <div class="hud-stat">已探索 <span id="hud-visited">1</span> / 96</div>
+          <div class="hud-stat">布局种子 <span id="hud-seed">#0000</span></div>
+          <div class="hud-stat" id="hud-map-mode">地图: 探索迷雾 [G 切换全图]</div>
+        </div>
+
+        <div id="crosshair"></div>
+        <div id="interact-prompt" class="hidden"></div>
+
+        <div id="hud-bottom">
+          <span><b>WASD</b> 移动</span>
+          <span><b>Shift</b> 疾跑</span>
+          <span><b>M / 右键</b> 举起地图</span>
+          <span><b>F</b> 手电筒</span>
+          <span><b>E</b> 开关气密门</span>
+          <span><b>G</b> 地图全览/迷雾</span>
+          <span><b>R</b> 重新生成布局</span>
+        </div>
+      </div>
+
+      <!-- Start / Pause Overlay -->
+      <div id="overlay">
+        <div class="panel">
+          <div class="panel-kicker">POST-APOCALYPTIC FACILITY // PROTOTYPE 0.1</div>
+          <h1>SECTOR 8×12</h1>
+          <p class="panel-desc">
+            96 间网格叠放的封闭废土舱室。手持战术地图探索连通结构，寻找位于深处的地表出口气闸。
+          </p>
+          <div class="panel-grid">
+            <div><kbd>WASD</kbd> 第一人称移动</div>
+            <div><kbd>鼠标</kbd> 环顾四周</div>
+            <div><kbd>M</kbd> / <kbd>右键</kbd> 举起手持地图</div>
+            <div><kbd>E</kbd> 手动开关防爆门</div>
+            <div><kbd>F</kbd> 开关废土手电</div>
+            <div><kbd>G</kbd> 切换地图全览 / 探索迷雾</div>
+          </div>
+          <div class="panel-actions">
+            <button id="btn-start" type="button">进入舱室</button>
+            <button id="btn-regen" type="button" class="secondary">重随 8×12 布局</button>
+          </div>
+          <div class="panel-foot" id="overlay-status">按 ESC 可随时暂停 · 当前种子加载中...</div>
+        </div>
+      </div>
+
+      <!-- Exit Reached Banner -->
+      <div id="exit-banner" class="hidden">
+        <div class="exit-title">已抵达出口气闸 // SURFACE EXIT</div>
+        <div class="exit-sub">当前为房间布局原型阶段，后续可在此接入钥匙、机关或逃生结算。</div>
+        <div class="exit-actions">
+          <button id="btn-continue" type="button">继续探索</button>
+          <button id="btn-new-layout" type="button" class="secondary">生成新布局</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
