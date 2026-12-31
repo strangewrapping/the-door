@@ -27,6 +27,13 @@ export class PlayerController {
     this.moveSpeedRatio = 0;
     this.lastWheelTs = 0;
 
+    // Radiation injury stagger / recoil animation state
+    this.hurtTimer = 0;
+    this.hurtDuration = 1.45;
+    this.hurtRollDir = 1;
+    this.knockbackVx = 0;
+    this.knockbackVz = 0;
+
     // Wasteland flashlight scaled for 16m x 16m chambers (toggle with T)
     this.flashlightOn = true;
     this.flashlight = new THREE.SpotLight(0xffe7c2, 30, 28, Math.PI / 4.0, 0.5, 1.4);
@@ -66,7 +73,7 @@ export class PlayerController {
     });
 
     window.addEventListener('mousemove', (e) => {
-      if (!this.isLocked) return;
+      if (!this.isLocked || this.isHurtLocked()) return;
       const sens = CONFIG.BASE_MOUSE_SENSITIVITY * this.sensitivityMult;
       this.yaw -= e.movementX * sens;
       this.pitch -= e.movementY * sens;
@@ -156,7 +163,37 @@ export class PlayerController {
     this.position.set(x, CONFIG.PLAYER_EYE_HEIGHT, z);
     this.yaw = facingYaw;
     this.pitch = 0;
+    this.hurtTimer = 0;
+    this.knockbackVx = 0;
+    this.knockbackVz = 0;
     this._syncCamera(0);
+  }
+
+  /**
+   * Triggers a visceral radiation injury stagger: recoil away from doorway,
+   * camera jolt/roll/shake, and brief input lock.
+   */
+  triggerHurtRecoil(fromX, fromZ, duration = 1.45) {
+    this.hurtDuration = duration;
+    this.hurtTimer = duration;
+    this.hurtRollDir = Math.random() < 0.5 ? -1 : 1;
+
+    let dx = this.position.x - fromX;
+    let dz = this.position.z - fromZ;
+    const len = Math.hypot(dx, dz);
+    if (len > 0.001) {
+      dx /= len;
+      dz /= len;
+    } else {
+      dx = Math.sin(this.yaw);
+      dz = Math.cos(this.yaw);
+    }
+    this.knockbackVx = dx * 5.2;
+    this.knockbackVz = dz * 5.2;
+  }
+
+  isHurtLocked() {
+    return this.hurtTimer > this.hurtDuration * 0.35;
   }
 
   getRoomCoords() {
@@ -174,6 +211,17 @@ export class PlayerController {
   }
 
   update(dt, world) {
+    if (this.hurtTimer > 0) {
+      this.hurtTimer = Math.max(0, this.hurtTimer - dt);
+      // Apply decaying knockback away from the radiation door
+      if (Math.abs(this.knockbackVx) > 0.02 || Math.abs(this.knockbackVz) > 0.02) {
+        this._moveWithCollision(this.knockbackVx * dt, this.knockbackVz * dt, world);
+        const damp = Math.exp(-dt * 4.8);
+        this.knockbackVx *= damp;
+        this.knockbackVz *= damp;
+      }
+    }
+
     if (!this.isLocked) {
       this.moveSpeedRatio = 0;
       this.isSprinting = false;
@@ -182,12 +230,16 @@ export class PlayerController {
       return;
     }
 
+    const lockedByHurt = this.isHurtLocked();
+
     let forward = 0;
     let strafe = 0;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) forward += 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) forward -= 1;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) strafe += 1;
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) strafe -= 1;
+    if (!lockedByHurt) {
+      if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) forward += 1;
+      if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) forward -= 1;
+      if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) strafe += 1;
+      if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) strafe -= 1;
+    }
 
     const moving = forward !== 0 || strafe !== 0;
     const shiftHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
@@ -218,9 +270,9 @@ export class PlayerController {
   }
 
   _updateFov(dt) {
-    const targetFov = this.isSprinting
-      ? this.baseFov + CONFIG.SPRINT_FOV_BOOST
-      : this.baseFov;
+    const hurtBoost = this.hurtTimer > 0 ? Math.sin((this.hurtTimer / this.hurtDuration) * Math.PI) * 10 : 0;
+    const targetFov =
+      (this.isSprinting ? this.baseFov + CONFIG.SPRINT_FOV_BOOST : this.baseFov) + hurtBoost;
     if (Math.abs(this.currentFov - targetFov) > 0.05) {
       this.currentFov += (targetFov - this.currentFov) * Math.min(1, dt * 10);
       this.camera.fov = this.currentFov;
@@ -243,10 +295,33 @@ export class PlayerController {
   }
 
   _syncCamera(bobOffset) {
-    this.camera.position.set(this.position.x, this.position.y + bobOffset, this.position.z);
+    let shakeX = 0;
+    let shakeY = 0;
+    let pitchJolt = 0;
+    let rollTilt = 0;
+
+    if (this.hurtTimer > 0) {
+      const p = this.hurtTimer / this.hurtDuration; // 1 -> 0
+      const env = p * p;
+      const t = (this.hurtDuration - this.hurtTimer) * 32;
+      shakeX = (Math.sin(t * 1.7) + Math.cos(t * 2.9)) * 0.055 * env;
+      shakeY = Math.sin(t * 2.3) * 0.065 * env - Math.sin(p * Math.PI) * 0.16;
+      pitchJolt = Math.sin(p * Math.PI) * 0.17 + Math.sin(t * 1.9) * 0.045 * env;
+      rollTilt = this.hurtRollDir * (Math.sin(p * Math.PI) * 0.24 + Math.cos(t * 2.1) * 0.06 * env);
+    }
+
+    this.camera.position.set(
+      this.position.x + shakeX,
+      this.position.y + bobOffset + shakeY,
+      this.position.z
+    );
     this.camera.rotation.order = 'YXZ';
     this.camera.rotation.y = this.yaw;
-    this.camera.rotation.x = this.pitch;
-    this.camera.rotation.z = 0;
+    this.camera.rotation.x = THREE.MathUtils.clamp(
+      this.pitch + pitchJolt,
+      -Math.PI * 0.48,
+      Math.PI * 0.48
+    );
+    this.camera.rotation.z = rollTilt;
   }
 }

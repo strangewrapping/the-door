@@ -6,6 +6,7 @@ import { createWastelandMaterials } from './game/textures.js';
 import { WastelandWorld } from './game/worldBuilder.js';
 import { HandheldMap, ITEM_DEFS } from './game/handheldMap.js';
 import { PlayerController } from './game/playerController.js';
+import { soundEngine } from './game/sound.js';
 
 // DOM Elements
 const canvas = document.getElementById('game-canvas');
@@ -19,6 +20,10 @@ const hudMapMode = document.getElementById('hud-map-mode');
 const bioPanel = document.getElementById('bio-panel');
 const bioStatus = document.getElementById('bio-status');
 const radFlash = document.getElementById('rad-flash');
+const hurtSnowCanvas = document.getElementById('hurt-snow-canvas');
+const hurtSnowCtx = hurtSnowCanvas.getContext('2d');
+hurtSnowCanvas.width = 360;
+hurtSnowCanvas.height = 202;
 const interactPrompt = document.getElementById('interact-prompt');
 const sprintBadge = document.getElementById('sprint-badge');
 const hotbarSlots = Array.from(document.querySelectorAll('.hotbar-slot'));
@@ -100,6 +105,83 @@ let radHits = 0;
 let toastText = '';
 let toastTimer = 0;
 let radFlashTimer = 0;
+let hurtSnowTimer = 0;
+let hurtSnowDuration = 1.65;
+let pendingTimers = [];
+
+function scheduleTimer(fn, ms) {
+  const id = window.setTimeout(() => {
+    pendingTimers = pendingTimers.filter((t) => t !== id);
+    fn();
+  }, ms);
+  pendingTimers.push(id);
+  return id;
+}
+
+function clearAllTimers() {
+  for (const id of pendingTimers) {
+    window.clearTimeout(id);
+  }
+  pendingTimers = [];
+}
+
+function renderHurtSnow(dt) {
+  if (hurtSnowTimer <= 0) {
+    if (hurtSnowCanvas.style.opacity !== '0') {
+      hurtSnowCanvas.style.opacity = '0';
+    }
+    return;
+  }
+
+  hurtSnowTimer = Math.max(0, hurtSnowTimer - dt);
+  const p = hurtSnowTimer / hurtSnowDuration; // 1 -> 0
+  const alpha = Math.min(0.92, Math.pow(p, 0.55) * 0.98);
+  hurtSnowCanvas.style.opacity = alpha.toFixed(3);
+
+  const W = hurtSnowCanvas.width;
+  const H = hurtSnowCanvas.height;
+  const img = hurtSnowCtx.createImageData(W, H);
+  const data = img.data;
+
+  // Mixed red & gray static snow grains
+  for (let i = 0; i < data.length; i += 4) {
+    const rRoll = Math.random();
+    if (rRoll < 0.42) {
+      // Blood / crimson radiation snow
+      const intensity = 110 + Math.floor(Math.random() * 145);
+      data[i] = intensity;
+      data[i + 1] = Math.floor(intensity * 0.14);
+      data[i + 2] = Math.floor(intensity * 0.14);
+      data[i + 3] = 220;
+    } else if (rRoll < 0.84) {
+      // Gray / ash static snow
+      const g = 55 + Math.floor(Math.random() * 175);
+      data[i] = g;
+      data[i + 1] = g;
+      data[i + 2] = g;
+      data[i + 3] = 205;
+    } else {
+      // Dark void specks
+      data[i] = 24;
+      data[i + 1] = 10;
+      data[i + 2] = 10;
+      data[i + 3] = 190;
+    }
+  }
+  hurtSnowCtx.putImageData(img, 0, 0);
+
+  // Horizontal red & gray tear bands
+  const bandCount = 6 + Math.floor(p * 10);
+  for (let b = 0; b < bandCount; b++) {
+    const by = Math.random() * H;
+    const bh = 2 + Math.random() * 10;
+    hurtSnowCtx.fillStyle =
+      Math.random() < 0.55
+        ? `rgba(220, 35, 30, ${0.28 + Math.random() * 0.35})`
+        : `rgba(195, 195, 195, ${0.25 + Math.random() * 0.3})`;
+    hurtSnowCtx.fillRect(0, by, W, bh);
+  }
+}
 
 function showToast(msg, duration = 1.8) {
   toastText = msg;
@@ -121,22 +203,43 @@ function updateBioUI() {
   }
 }
 
-function triggerRadiationHit(roomCode) {
+function triggerRadiationHit(roomCode, door) {
   if (gameOver) return;
   radHits = Math.min(MAX_RAD_HITS, radHits + 1);
   updateBioUI();
 
+  // Scream + camera recoil/shake + red-gray snow overlay
+  soundEngine.playRadiationScream();
+  if (door) {
+    player.triggerHurtRecoil(door.cx, door.cz, 1.45);
+  }
   radFlash.classList.add('active');
-  radFlashTimer = 0.7;
+  radFlashTimer = 1.15;
+  hurtSnowDuration = 1.65;
+  hurtSnowTimer = hurtSnowDuration;
+
+  // Automatically slam the radiation room door shut shortly after exposure
+  if (door) {
+    scheduleTimer(() => {
+      if (world && world.closeDoor(door)) {
+        soundEngine.playDoorSlide(true);
+        updateActiveDoorHud();
+        forceRedrawMap();
+      }
+    }, 950);
+  }
 
   if (radHits >= MAX_RAD_HITS) {
     gameOver = true;
-    player.unlock();
-    gameoverBanner.classList.remove('hidden');
+    showToast(`☢ ${roomCode} 强辐射致命！舱门已自动封锁`, 2.2);
+    scheduleTimer(() => {
+      player.unlock();
+      gameoverBanner.classList.remove('hidden');
+    }, 1250);
   } else if (radHits === 1) {
-    showToast(`☢ 在 ${roomCode} 遭受第 1 次辐射暴露！（生命体征转橙）`, 2.6);
+    showToast(`☢ 开启辐射舱室 ${roomCode}！受创 1/3（生命体征转橙，舱门即将自动关闭）`, 2.8);
   } else if (radHits === 2) {
-    showToast(`☢ 警告：在 ${roomCode} 遭受第 2 次辐射暴露！（生命体征转红，再中一次致死）`, 3.0);
+    showToast(`☢ 严重警告：开启辐射舱室 ${roomCode}！受创 2/3（生命体征转红，再中一次致死）`, 3.2);
   }
 }
 
@@ -159,7 +262,7 @@ function updateHotbarUI() {
 }
 
 function trySwipeDoor() {
-  if (!world || gameOver) return;
+  if (!world || gameOver || player.isHurtLocked()) return;
   const door = world.getNearestDoor(player.position.x, player.position.z);
   if (!door) {
     showToast('面前没有可刷卡的防爆门', 1.2);
@@ -174,9 +277,30 @@ function trySwipeDoor() {
   const res = world.swipeDoor(door);
   if (!res) return;
 
+  soundEngine.playCardBeep(res.opened);
+  soundEngine.playDoorSlide(false);
   equipment.triggerKeycardSwipe(res.opened);
   updateActiveDoorHud();
   forceRedrawMap();
+
+  if (res.opened) {
+    const targetCell = world.getTargetRoomAcrossDoor(res.door, player.getRoomCoords());
+    if (targetCell && targetCell.hasRadiationSource) {
+      if (!targetCell.visited) {
+        targetCell.visited = true;
+        visitedCount++;
+        hudVisited.textContent = String(visitedCount);
+      }
+      forceRedrawMap();
+      showToast(`☢ 警告：${targetCell.code} 顶部裂缝强辐射泄出！`, 1.4);
+      // Brief beat as the door cracks open revealing the green-lit rift, then trigger injury + scream + auto-close
+      const openedDoor = res.door;
+      scheduleTimer(() => {
+        triggerRadiationHit(targetCell.code, openedDoor);
+      }, 220);
+      return;
+    }
+  }
 
   if (res.opened && res.closedOther) {
     showToast(`已刷卡开启 ${res.door.label}（上一扇门已立即关闭）`, 2.0);
@@ -342,6 +466,7 @@ function updateRoomHud(r, c) {
 }
 
 function buildNewFacility(seed) {
+  clearAllTimers();
   if (world) {
     world.dispose();
     world = null;
@@ -353,6 +478,10 @@ function buildNewFacility(seed) {
   exitTriggered = false;
   gameOver = false;
   radHits = 0;
+  hurtSnowTimer = 0;
+  radFlashTimer = 0;
+  radFlash.classList.remove('active');
+  hurtSnowCanvas.style.opacity = '0';
   lastRoomKey = `${layout.start.r}_${layout.start.c}`;
   updateBioUI();
   gameoverBanner.classList.add('hidden');
@@ -428,11 +557,10 @@ function animate() {
       radFlash.classList.remove('active');
     }
   }
+  renderHurtSnow(dt);
 
   if (world && layout) {
-    if (!gameOver) {
-      player.update(dt, world);
-    }
+    player.update(dt, world);
     const room = player.getRoomCoords();
     const roomKey = `${room.r}_${room.c}`;
     const cell = layout.cells[room.r][room.c];
@@ -446,11 +574,6 @@ function animate() {
       }
       updateRoomHud(room.r, room.c);
       forceRedrawMap();
-
-      // Radiation exposure check when entering a Radiation Source room
-      if (cell.hasRadiationSource) {
-        triggerRadiationHit(cell.code);
-      }
 
       if (!gameOver && cell.archetype === 'EXIT' && !exitTriggered) {
         exitTriggered = true;

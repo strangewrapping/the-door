@@ -29,29 +29,24 @@ export class HandheldMap {
     fillLight.position.set(-0.8, 0.2, 0.8);
     this.scene.add(fillLight);
 
-    // Shared human hand & sleeve materials
-    this.skinMat = new THREE.MeshStandardMaterial({
-      color: 0xd5a482,
-      roughness: 0.72,
-      metalness: 0.02,
-    });
-    this.nailMat = new THREE.MeshStandardMaterial({
-      color: 0xe6c4ac,
-      roughness: 0.55,
-      metalness: 0.04,
-    });
+    // Shared tactical-glove & sleeve materials (matte dark charcoal gloves + wasteland jacket)
     this.gloveMat = new THREE.MeshStandardMaterial({
-      color: 0x332d27,
-      roughness: 0.9,
+      color: 0x262320,
+      roughness: 0.88,
       metalness: 0.06,
     });
+    this.glovePadMat = new THREE.MeshStandardMaterial({
+      color: 0x35302a,
+      roughness: 0.78,
+      metalness: 0.12,
+    });
     this.cuffMat = new THREE.MeshStandardMaterial({
-      color: 0x24201c,
+      color: 0x1d1a17,
       roughness: 0.85,
       metalness: 0.15,
     });
     this.sleeveMat = new THREE.MeshStandardMaterial({
-      color: 0x4c4639,
+      color: 0x484236,
       roughness: 0.95,
       metalness: 0.02,
     });
@@ -112,129 +107,94 @@ export class HandheldMap {
   }
 
   /**
-   * Builds an articulated human hand (palm in fingerless tactical glove,
-   * 4 skin-toned segmented fingers, articulated thumb, wrist cuff & forearm)
-   * positioned specifically to grip each item naturally without blocking its face.
+   * Builds a clean, natural dark tactical-gloved hand & forearm.
+   * The palm and curled fingers tuck behind the item (-Z) to support it naturally,
+   * while only the contoured gloved thumb rests along the outer edge bezel —
+   * never obstructing the map, keycard text, or camcorder LCD.
    */
   _buildHumanHandForItem(itemId, side) {
     // side: -1 for left hand, +1 for right hand
     const root = new THREE.Group();
-
-    const makeFinger = (len1, len2, radius, curl1, curl2) => {
-      const f = new THREE.Group();
-      const seg1 = new THREE.Mesh(
-        new THREE.CapsuleGeometry(radius, len1, 5, 8),
-        this.skinMat
-      );
-      seg1.position.y = len1 * 0.5;
-      f.add(seg1);
-
-      const knuckle = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.05, 8, 8), this.skinMat);
-      knuckle.position.y = len1;
-      f.add(knuckle);
-
-      const joint2 = new THREE.Group();
-      joint2.position.y = len1;
-      joint2.rotation.x = curl2;
-      const seg2 = new THREE.Mesh(
-        new THREE.CapsuleGeometry(radius * 0.88, len2, 5, 8),
-        this.skinMat
-      );
-      seg2.position.y = len2 * 0.5;
-      joint2.add(seg2);
-      f.add(joint2);
-
-      f.rotation.x = curl1;
-      return f;
-    };
-
-    // Build base human hand assembly (origin at center of palm)
     const hand = new THREE.Group();
 
-    // Rounded palm core (fingerless glove body)
-    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.072, 0.026), this.gloveMat);
+    // Sculpted palm (flattened ellipsoid, no blocky cube edges)
+    const palmGeo = new THREE.SphereGeometry(0.038, 12, 10);
+    palmGeo.scale(0.95, 1.12, 0.42);
+    const palm = new THREE.Mesh(palmGeo, this.gloveMat);
     hand.add(palm);
 
-    // Knuckle pad across top of palm
-    const knuckleBar = new THREE.Mesh(
-      new THREE.CapsuleGeometry(0.013, 0.052, 5, 8),
-      this.gloveMat
-    );
-    knuckleBar.rotation.z = Math.PI / 2;
-    knuckleBar.position.set(0, 0.036, 0.002);
-    hand.add(knuckleBar);
+    // Subtle leather knuckle reinforcement across upper palm
+    const knuckleGeo = new THREE.CapsuleGeometry(0.01, 0.046, 5, 8);
+    const knuckle = new THREE.Mesh(knuckleGeo, this.glovePadMat);
+    knuckle.rotation.z = Math.PI / 2;
+    knuckle.position.set(0, 0.032, -0.004);
+    hand.add(knuckle);
 
-    // 4 articulated fingers (index, middle, ring, pinky)
+    // 4 compact gloved fingers curled BEHIND the item (-Z) to support the back
     const fingerSpecs = [
-      { x: -side * 0.024, l1: 0.03, l2: 0.024, r: 0.0078, c1: 0.55, c2: 0.72 },
-      { x: -side * 0.008, l1: 0.034, l2: 0.026, r: 0.008, c1: 0.58, c2: 0.76 },
-      { x: side * 0.009, l1: 0.031, l2: 0.024, r: 0.0076, c1: 0.62, c2: 0.8 },
-      { x: side * 0.025, l1: 0.024, l2: 0.02, r: 0.0068, c1: 0.68, c2: 0.85 },
+      { x: -side * 0.021, len: 0.028, r: 0.0068 },
+      { x: -side * 0.007, len: 0.032, r: 0.007 },
+      { x: side * 0.008, len: 0.029, r: 0.0068 },
+      { x: side * 0.022, len: 0.022, r: 0.006 },
     ];
     for (const fs of fingerSpecs) {
-      const f = makeFinger(fs.l1, fs.l2, fs.r, fs.c1, fs.c2);
-      f.position.set(fs.x, 0.036, 0);
+      const f = new THREE.Mesh(
+        new THREE.CapsuleGeometry(fs.r, fs.len, 4, 8),
+        this.gloveMat
+      );
+      f.position.set(fs.x, 0.044, -0.012);
+      f.rotation.x = -0.55; // curled backward behind the item
       hand.add(f);
     }
 
-    // Articulated human thumb (on inner side of hand, gripping forward)
-    const thumbBase = new THREE.Group();
-    thumbBase.position.set(-side * 0.034, -0.004, 0.008);
-    thumbBase.rotation.set(0.32, side * 0.42, side * 0.55);
+    // Natural contoured gloved thumb resting along the outer bezel edge
+    const thumbGroup = new THREE.Group();
+    thumbGroup.position.set(-side * 0.028, 0.004, 0.012);
+    thumbGroup.rotation.set(0.18, side * 0.28, side * 0.36);
 
-    const tSeg1 = new THREE.Mesh(new THREE.CapsuleGeometry(0.0095, 0.024, 5, 8), this.skinMat);
-    tSeg1.position.y = 0.014;
-    thumbBase.add(tSeg1);
-
-    const tTipGroup = new THREE.Group();
-    tTipGroup.position.y = 0.028;
-    tTipGroup.rotation.x = 0.35;
-    const tSeg2 = new THREE.Mesh(new THREE.CapsuleGeometry(0.0085, 0.02, 5, 8), this.skinMat);
-    tSeg2.position.y = 0.011;
-    tTipGroup.add(tSeg2);
-
-    const nail = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.011, 0.004), this.nailMat);
-    nail.position.set(0, 0.016, 0.007);
-    tTipGroup.add(nail);
-    thumbBase.add(tTipGroup);
-    hand.add(thumbBase);
-
-    // Human wrist (skin peeking slightly) + tactical strap cuff + forearm sleeve
-    const wrist = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.024, 0.026, 0.034, 12),
-      this.skinMat
+    const tBase = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.0088, 0.024, 5, 8),
+      this.gloveMat
     );
-    wrist.position.set(0, -0.05, 0);
-    hand.add(wrist);
+    tBase.position.y = 0.014;
+    thumbGroup.add(tBase);
 
+    const tTip = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.0078, 0.018, 5, 8),
+      this.glovePadMat
+    );
+    tTip.position.set(0, 0.034, 0.003);
+    tTip.rotation.x = 0.22;
+    thumbGroup.add(tTip);
+    hand.add(thumbGroup);
+
+    // Tactical wrist cuff + tapered olive wasteland sleeve angled down-outward
     const cuff = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.029, 0.031, 0.028, 12),
+      new THREE.CylinderGeometry(0.025, 0.029, 0.036, 12),
       this.cuffMat
     );
-    cuff.position.set(0, -0.072, 0);
+    cuff.position.set(side * 0.004, -0.052, -0.004);
     hand.add(cuff);
 
     const forearm = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.032, 0.044, 0.32, 12),
+      new THREE.CylinderGeometry(0.03, 0.043, 0.32, 12),
       this.sleeveMat
     );
-    forearm.position.set(side * 0.018, -0.24, -0.015);
-    forearm.rotation.set(0.14, 0, -side * 0.1);
+    forearm.position.set(side * 0.028, -0.215, -0.025);
+    forearm.rotation.set(0.18, 0, -side * 0.14);
     hand.add(forearm);
 
-    // Item-specific ergonomic grip placement so hand NEVER blocks map or camcorder screen
+    // Item-specific ergonomic positioning (palm behind item, thumb on outer edge only)
     if (itemId === 'map') {
-      // Grip the outer-edge margin of the clipboard cleanly; thumb rests on outer bezel only
-      hand.position.set(side * 0.222, -0.055, -0.012);
-      hand.rotation.set(0.12, -side * 0.52, side * 0.22);
+      hand.position.set(side * 0.215, -0.068, -0.018);
+      hand.rotation.set(0.06, -side * 0.24, side * 0.16);
     } else if (itemId === 'camcorder') {
-      // Wrap hand cleanly around the outer side grip of the camcorder (clear of LCD screen)
-      hand.position.set(side * 0.095, -0.048, 0.012);
-      hand.rotation.set(0.2, -side * 0.78, side * 0.16);
+      hand.position.set(side * 0.095, -0.055, -0.008);
+      hand.rotation.set(0.15, -side * 0.62, side * 0.12);
     } else {
-      // Keycard: natural pinch at the lower-outer corner
-      hand.position.set(side * 0.068, -0.058, -0.014);
-      hand.rotation.set(0.18, -side * 0.38, side * 0.24);
+      // Keycard: neat pinch at the lower-outer edge
+      hand.position.set(side * 0.068, -0.058, -0.016);
+      hand.rotation.set(0.1, -side * 0.22, side * 0.2);
     }
 
     root.add(hand);

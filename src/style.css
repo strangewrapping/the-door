@@ -52,6 +52,18 @@ body,
   opacity: 1;
 }
 
+#hurt-snow-canvas {
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 6;
+  opacity: 0;
+  image-rendering: pixelated;
+  mix-blend-mode: screen;
+}
+
 .hidden {
   display: none !important;
 }

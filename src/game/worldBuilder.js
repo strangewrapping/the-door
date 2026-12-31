@@ -6,8 +6,8 @@ import { createRoomPlaqueMaterial } from './textures.js';
 /**
  * Builds the 3D 8x12 enclosed wasteland grid world (16m x 16m x 5.4m per chamber,
  * open interiors with no columns), keycard-controlled single-active sliding blast doors,
- * wall card readers, radiation source canisters (no wall-bleeding green light),
- * and AABB collision index.
+ * wall card readers, and massive glowing green ceiling rifts in radiation rooms
+ * (illuminating the room ONLY when its door is open so zero green light bleeds through walls).
  */
 export class WastelandWorld {
   constructor(scene, materials, layout) {
@@ -23,11 +23,10 @@ export class WastelandWorld {
     this.activeDoor = null; // ONLY ONE door can be open at any time
     this.roomFixtures = [];
     this.lightPool = [];
-    this.radBeacons = [];
+    this.radRifts = [];
     this.exitBeaconLight = null;
     this.exitBeaconMesh = null;
 
-    // Scaled wall material for 16m concrete walls
     this.wallMatFull = this.materials.wall.clone();
     this.wallMatFull.map = this.materials.wall.map.clone();
     this.wallMatFull.map.repeat.set(4, 1.5);
@@ -38,17 +37,15 @@ export class WastelandWorld {
     this.wallMatSide.map.repeat.set(1.7, 1.5);
     this.wallMatSide.map.needsUpdate = true;
 
-    // Local emissive material on the radiation canister itself (does NOT emit a wall-bleeding PointLight)
-    this.radCoreMat = new THREE.MeshStandardMaterial({
-      color: 0xb8c948,
-      emissive: 0x738a22,
-      emissiveIntensity: 1.35,
-      roughness: 0.35,
-    });
-    this.radHazardMat = new THREE.MeshStandardMaterial({
-      color: 0xc99c28,
-      roughness: 0.72,
-      metalness: 0.35,
+    // Glowing ceiling rift texture & volumetric shaft material
+    this.riftMat = this._createCeilingRiftMaterial();
+    this.radBeamMat = new THREE.MeshBasicMaterial({
+      color: 0x5eff47,
+      transparent: true,
+      opacity: 0.14,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
     });
 
     this._buildFloorAndCeiling();
@@ -56,6 +53,92 @@ export class WastelandWorld {
     this._buildCornerPillars();
     this._buildRoomInteriors();
     this._initLightPool();
+  }
+
+  _createCeilingRiftMaterial() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, 512, 512);
+
+    // Jagged glowing green fracture tearing diagonally across the ceiling
+    const drawCrackPath = () => {
+      ctx.beginPath();
+      ctx.moveTo(45, 75);
+      ctx.lineTo(135, 130);
+      ctx.lineTo(175, 195);
+      ctx.lineTo(255, 225);
+      ctx.lineTo(310, 290);
+      ctx.lineTo(410, 345);
+      ctx.lineTo(470, 435);
+      ctx.lineTo(425, 455);
+      ctx.lineTo(340, 365);
+      ctx.lineTo(265, 315);
+      ctx.lineTo(225, 275);
+      ctx.lineTo(135, 225);
+      ctx.lineTo(95, 155);
+      ctx.lineTo(28, 108);
+      ctx.closePath();
+    };
+
+    // Outer green radiation halo
+    ctx.save();
+    ctx.shadowColor = '#55ff3b';
+    ctx.shadowBlur = 42;
+    drawCrackPath();
+    ctx.fillStyle = 'rgba(70, 255, 60, 0.72)';
+    ctx.fill();
+    ctx.restore();
+
+    // Jagged dark concrete fracture rim
+    drawCrackPath();
+    ctx.strokeStyle = '#141712';
+    ctx.lineWidth = 10;
+    ctx.stroke();
+
+    // Bright radioactive core inside the fissure
+    ctx.save();
+    ctx.shadowColor = '#a8ff8a';
+    ctx.shadowBlur = 18;
+    ctx.beginPath();
+    ctx.moveTo(52, 92);
+    ctx.lineTo(135, 148);
+    ctx.lineTo(172, 212);
+    ctx.lineTo(252, 250);
+    ctx.lineTo(312, 312);
+    ctx.lineTo(412, 385);
+    ctx.lineTo(450, 442);
+    ctx.strokeStyle = '#d4ffbe';
+    ctx.lineWidth = 22;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+    ctx.restore();
+
+    // Secondary branching fissures
+    const branches = [
+      [[175, 200], [110, 295], [75, 355]],
+      [[260, 235], [355, 165], [425, 120]],
+      [[310, 295], [275, 405], [250, 465]],
+    ];
+    for (const b of branches) {
+      ctx.beginPath();
+      ctx.moveTo(b[0][0], b[0][1]);
+      for (let i = 1; i < b.length; i++) ctx.lineTo(b[i][0], b[i][1]);
+      ctx.strokeStyle = 'rgba(120, 255, 95, 0.85)';
+      ctx.lineWidth = 10;
+      ctx.stroke();
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return new THREE.MeshBasicMaterial({
+      map: tex,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
   }
 
   _addCollider(cx, cz, sizeX, sizeZ) {
@@ -120,7 +203,7 @@ export class WastelandWorld {
     const readerBodyGeo = new THREE.BoxGeometry(0.24, 0.38, 0.11);
     const readerLedGeo = new THREE.BoxGeometry(0.16, 0.07, 0.04);
 
-    // 1. Horizontal walls (running along X, at z = r * S)
+    // 1. Horizontal walls
     for (let r = 0; r <= CONFIG.GRID_ROWS; r++) {
       for (let c = 0; c < CONFIG.GRID_COLS; c++) {
         const cx = (c + 0.5) * S;
@@ -210,7 +293,7 @@ export class WastelandWorld {
       }
     }
 
-    // 2. Vertical walls (running along Z, at x = c * S)
+    // 2. Vertical walls
     for (let r = 0; r < CONFIG.GRID_ROWS; r++) {
       for (let c = 0; c <= CONFIG.GRID_COLS; c++) {
         const cx = c * S;
@@ -352,20 +435,25 @@ export class WastelandWorld {
         const cx = (c + 0.5) * S;
         const cz = (r + 0.5) * S;
 
-        // 1. Ceiling fluorescent cage lamp (normal warm bunker color — NO green bleed!)
-        const housing = new THREE.Mesh(lampHousingGeo, this.materials.darkSteel);
-        housing.position.set(cx, H - 0.12, cz);
-        this.root.add(housing);
+        // 1. Ceiling lamp OR Giant Glowing Radiation Rift on the ceiling!
+        let tubeMat = null;
+        if (cell.hasRadiationSource) {
+          this._buildCeilingRadiationRift(cx, cz, rng);
+        } else {
+          const housing = new THREE.Mesh(lampHousingGeo, this.materials.darkSteel);
+          housing.position.set(cx, H - 0.12, cz);
+          this.root.add(housing);
 
-        const tubeMat = new THREE.MeshStandardMaterial({
-          color: arch.lightColor,
-          emissive: arch.lightColor,
-          emissiveIntensity: cell.archetype === 'BLACKOUT' ? 0.55 : 1.55,
-          roughness: 0.4,
-        });
-        const tube = new THREE.Mesh(lampTubeGeo, tubeMat);
-        tube.position.set(cx, H - 0.23, cz);
-        this.root.add(tube);
+          tubeMat = new THREE.MeshStandardMaterial({
+            color: arch.lightColor,
+            emissive: arch.lightColor,
+            emissiveIntensity: cell.archetype === 'BLACKOUT' ? 0.55 : 1.55,
+            roughness: 0.4,
+          });
+          const tube = new THREE.Mesh(lampTubeGeo, tubeMat);
+          tube.position.set(cx, H - 0.23, cz);
+          this.root.add(tube);
+        }
 
         this.roomFixtures.push({
           r,
@@ -374,6 +462,7 @@ export class WastelandWorld {
           y: H - 0.55,
           z: cz,
           arch,
+          hasRadiationSource: cell.hasRadiationSource,
           tubeMat,
           phase: rng() * Math.PI * 2,
         });
@@ -410,7 +499,7 @@ export class WastelandWorld {
           this.root.add(plaque);
         }
 
-        // 4. Corner wasteland props (open center, no interior pillars)
+        // 4. Corner wasteland props
         const corners = [
           { x: cx - 5.9, z: cz - 5.9 },
           { x: cx + 5.9, z: cz - 5.9 },
@@ -473,56 +562,47 @@ export class WastelandWorld {
         } else if (cell.archetype === 'EXIT') {
           this._buildExitAirlock(cx, cz, cell);
         }
-
-        // 5. Radiation Source containment canister in marked rooms (no light bleed!)
-        if (cell.hasRadiationSource) {
-          this._buildRadiationSource(cx, cz);
-        }
       }
     }
   }
 
-  _buildRadiationSource(cx, cz) {
-    const group = new THREE.Group();
-    group.position.set(cx, 0, cz);
+  /**
+   * Builds a giant jagged ceiling crack pouring radioactive green light shafts down into the room
+   * (plus fallen concrete debris directly underneath).
+   */
+  _buildCeilingRadiationRift(cx, cz, rng) {
+    const H = CONFIG.ROOM_HEIGHT;
+    const rotY = rng() * Math.PI * 2;
 
-    const base = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.05, 1.2, 0.28, 12),
-      this.materials.darkSteel
-    );
-    base.position.y = 0.14;
-    group.add(base);
+    // Massive glowing ceiling fissure decal
+    const riftPlane = new THREE.Mesh(new THREE.PlaneGeometry(11.5, 11.5), this.riftMat);
+    riftPlane.rotation.x = Math.PI / 2;
+    riftPlane.rotation.z = rotY;
+    riftPlane.position.set(cx, H - 0.04, cz);
+    this.root.add(riftPlane);
 
-    const ringBot = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.65, 0.65, 0.22, 14),
-      this.radHazardMat
+    // Volumetric translucent green light shaft pouring down from the ceiling fracture
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.6, 5.4, H - 0.1, 16, 1, true),
+      this.radBeamMat.clone()
     );
-    ringBot.position.y = 0.4;
-    const ringTop = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.65, 0.65, 0.22, 14),
-      this.radHazardMat
-    );
-    ringTop.position.y = 1.68;
-    group.add(ringBot, ringTop);
+    beam.position.set(cx, H * 0.5, cz);
+    this.root.add(beam);
 
-    const core = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.44, 0.44, 1.12, 16),
-      this.radCoreMat
-    );
-    core.position.y = 1.04;
-    group.add(core);
-
-    const strutGeo = new THREE.BoxGeometry(0.08, 1.38, 0.08);
-    for (let i = 0; i < 4; i++) {
-      const ang = (i * Math.PI) / 2;
-      const strut = new THREE.Mesh(strutGeo, this.materials.darkSteel);
-      strut.position.set(Math.cos(ang) * 0.56, 1.04, Math.sin(ang) * 0.56);
-      group.add(strut);
+    // Fallen cracked concrete chunks beneath the ceiling rupture
+    const debrisGeo = new THREE.DodecahedronGeometry(0.45, 0);
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2 + rng() * 0.6;
+      const dist = 1.2 + rng() * 2.6;
+      const chunk = new THREE.Mesh(debrisGeo, this.materials.rubble);
+      const sc = 0.55 + rng() * 0.7;
+      chunk.scale.set(sc * 1.4, sc * 0.55, sc);
+      chunk.position.set(cx + Math.cos(ang) * dist, 0.22 * sc, cz + Math.sin(ang) * dist);
+      chunk.rotation.set(rng() * 3, rng() * 3, rng() * 3);
+      this.root.add(chunk);
     }
 
-    this.root.add(group);
-    this._addCollider(cx, cz, 1.45, 1.45);
-    this.radBeacons.push({ core, phase: Math.random() * Math.PI * 2 });
+    this.radRifts.push({ beam, phase: rng() * Math.PI * 2 });
   }
 
   _buildExitAirlock(cx, cz, cell) {
@@ -563,8 +643,7 @@ export class WastelandWorld {
     exitGroup.add(beacon);
     this.exitBeaconMesh = beacon;
 
-    // Keep exit beacon light short-range so it stays inside the exit room
-    const beaconLight = new THREE.PointLight(0x52f282, 26, 13, 1.8);
+    const beaconLight = new THREE.PointLight(0x52f282, 24, 13, 1.8);
     beaconLight.position.set(0, 4.0, 1.1);
     exitGroup.add(beaconLight);
     this.exitBeaconLight = beaconLight;
@@ -573,9 +652,9 @@ export class WastelandWorld {
   }
 
   _initLightPool() {
-    // Only need 2 pooled lights: current room + room behind the single open door (zero wall bleed!)
+    // 2 pooled lights: current room + room behind the single open door (zero wall bleed when closed!)
     for (let i = 0; i < 2; i++) {
-      const light = new THREE.PointLight(0xdca468, 0, 20, 1.65);
+      const light = new THREE.PointLight(0xdca468, 0, 22, 1.55);
       light.position.set(0, -100, 0);
       this.root.add(light);
       this.lightPool.push(light);
@@ -623,6 +702,20 @@ export class WastelandWorld {
     return best;
   }
 
+  /**
+   * Returns the room cell on the OTHER side of `door` relative to `playerRoom`.
+   */
+  getTargetRoomAcrossDoor(door, playerRoom) {
+    if (!door) return null;
+    if (door.rA === playerRoom.r && door.cA === playerRoom.c) {
+      return this.layout.cells[door.rB][door.cB];
+    }
+    if (door.rB === playerRoom.r && door.cB === playerRoom.c) {
+      return this.layout.cells[door.rA][door.cA];
+    }
+    return null;
+  }
+
   swipeDoor(door) {
     if (!door) return null;
 
@@ -641,6 +734,14 @@ export class WastelandWorld {
     door.targetOpen = 1;
     this.activeDoor = door;
     return { opened: true, closedOther, door };
+  }
+
+  closeDoor(door) {
+    if (!door) return;
+    door.targetOpen = 0;
+    if (this.activeDoor === door) {
+      this.activeDoor = null;
+    }
   }
 
   update(dt, elapsed, playerPos, playerRoom) {
@@ -677,14 +778,15 @@ export class WastelandWorld {
       }
     }
 
-    // Only illuminate the player's current room + the room across the open door (prevents any light bleed!)
+    // Illuminate current room + room across the currently open door ONLY
+    // When a radiation room's door opens, its ceiling rift floods the entire room with green light!
     const activeFixtures = [];
     const curFixture = this.roomFixtures.find(
       (f) => f.r === playerRoom.r && f.c === playerRoom.c
     );
     if (curFixture) activeFixtures.push(curFixture);
 
-    if (this.activeDoor && this.activeDoor.openAmount > 0.1) {
+    if (this.activeDoor && this.activeDoor.openAmount > 0.05) {
       const d = this.activeDoor;
       let otherR = -1;
       let otherC = -1;
@@ -712,14 +814,26 @@ export class WastelandWorld {
         1 -
         f.arch.flicker *
           (0.5 + 0.5 * Math.sin(elapsed * 14.5 + f.phase) * Math.sin(elapsed * 3.7 + f.phase * 2));
-      light.color.setHex(f.arch.lightColor);
-      light.position.set(f.x, f.y, f.z);
-      light.intensity = f.arch.lightIntensity * flickerWave;
-      f.tubeMat.emissiveIntensity =
-        (f.arch.id === 'BLACKOUT' ? 0.55 : 1.55) * flickerWave;
+      if (f.hasRadiationSource) {
+        // Vivid green glow from the giant ceiling crack filling the entire radiation room
+        light.color.setHex(0x5eff47);
+        light.position.set(f.x, f.y, f.z);
+        light.intensity = 82 * (0.86 + 0.14 * Math.sin(elapsed * 7.5 + f.phase));
+      } else {
+        light.color.setHex(f.arch.lightColor);
+        light.position.set(f.x, f.y, f.z);
+        light.intensity = f.arch.lightIntensity * flickerWave;
+        if (f.tubeMat) {
+          f.tubeMat.emissiveIntensity =
+            (f.arch.id === 'BLACKOUT' ? 0.55 : 1.55) * flickerWave;
+        }
+      }
     }
 
-    this.radCoreMat.emissiveIntensity = 1.15 + 0.4 * Math.sin(elapsed * 4.2);
+    // Pulse ceiling rift volumetric shafts
+    for (const rr of this.radRifts) {
+      rr.beam.material.opacity = 0.12 + 0.05 * Math.sin(elapsed * 5.2 + rr.phase);
+    }
 
     if (this.exitBeaconLight) {
       const pulse = 0.6 + 0.4 * Math.sin(elapsed * 4.2);
