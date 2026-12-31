@@ -3,23 +3,26 @@ export const CONFIG = {
   GRID_ROWS: 8,
   GRID_COLS: 12,
 
-  // Dimensions of each enclosed room cell (tripled from 8m -> 24m)
-  ROOM_SIZE: 24.0,
-  ROOM_HEIGHT: 7.0,
-  WALL_THICKNESS: 0.72,
+  // Dimensions of each enclosed room cell (2x original 8m -> 16m x 16m)
+  ROOM_SIZE: 16.0,
+  ROOM_HEIGHT: 5.4,
+  WALL_THICKNESS: 0.56,
 
-  // Blast door opening dimensions (scaled for 24m x 24m bunker chambers)
-  DOOR_WIDTH: 3.4,
-  DOOR_HEIGHT: 3.8,
-  DOOR_INTERACT_DIST: 4.4,
-  DOOR_OPEN_SPEED: 3.0,
+  // Blast door opening dimensions (scaled for 16m x 16m bunker chambers)
+  DOOR_WIDTH: 2.8,
+  DOOR_HEIGHT: 3.3,
+  DOOR_INTERACT_DIST: 3.8,
+  DOOR_OPEN_SPEED: 3.1,
   DOOR_CLOSE_SPEED: 5.2,
 
-  // Player controller parameters (tuned for 24m chambers)
-  PLAYER_EYE_HEIGHT: 1.72,
-  PLAYER_RADIUS: 0.48,
-  WALK_SPEED: 6.2,
-  SPRINT_SPEED: 11.8,
+  // Radiation source rooms placed randomly across the 8x12 map
+  RADIATION_SOURCE_COUNT: 5,
+
+  // Player controller parameters (tuned for 16m chambers)
+  PLAYER_EYE_HEIGHT: 1.7,
+  PLAYER_RADIUS: 0.45,
+  WALK_SPEED: 5.4,
+  SPRINT_SPEED: 10.2,
   BASE_MOUSE_SENSITIVITY: 0.0021,
   DEFAULT_SENSITIVITY_MULT: 1.0,
   DEFAULT_FOV: 75,
@@ -46,42 +49,42 @@ export const ROOM_ARCHETYPES = {
     id: 'ENTRY',
     label: '入口气闸 // ENTRY',
     lightColor: 0xe8ad62,
-    lightIntensity: 68,
+    lightIntensity: 42,
     flicker: 0.04,
   },
   EXIT: {
     id: 'EXIT',
     label: '地表出口 // SURFACE EXIT',
     lightColor: 0x62e388,
-    lightIntensity: 84,
+    lightIntensity: 54,
     flicker: 0.08,
   },
   BUNKER: {
     id: 'BUNKER',
     label: '标准隔离舱 // BUNKER CELL',
     lightColor: 0xdca468,
-    lightIntensity: 56,
+    lightIntensity: 34,
     flicker: 0.14,
   },
   STORAGE: {
     id: 'STORAGE',
     label: '废弃物资舱 // RUINED STORAGE',
     lightColor: 0xcf8f4e,
-    lightIntensity: 52,
+    lightIntensity: 32,
     flicker: 0.18,
   },
   UTILITY: {
     id: 'UTILITY',
     label: '管线检修舱 // UTILITY CHAMBER',
     lightColor: 0xc87444,
-    lightIntensity: 48,
+    lightIntensity: 30,
     flicker: 0.25,
   },
   BLACKOUT: {
     id: 'BLACKOUT',
     label: '失电废墟舱 // LOW-POWER CELL',
     lightColor: 0x994a30,
-    lightIntensity: 24,
+    lightIntensity: 15,
     flicker: 0.4,
   },
 };

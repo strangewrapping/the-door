@@ -1,10 +1,18 @@
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 
+export const ITEM_DEFS = [
+  { id: 'keycard', name: '权限门卡', short: '门卡', hint: 'E / 左键刷卡开门' },
+  { id: 'camcorder', name: '废土录像机', short: '录像机', hint: '右键举起查看辐射花屏' },
+  { id: 'map', name: '8×12 战术地图', short: '地图', hint: '右键 / M 举起地图' },
+];
+
 /**
- * First-person 3D viewmodel overlay scene containing:
- *  - Left hand: weathered 8x12 tactical blueprint map on a rusted clipboard
- *  - Right hand: wasteland RFID access keycard (single-door swipe item)
+ * Dual-hand first-person 3D equipment viewmodel overlay:
+ *  - Manages Left Hand (off-hand) and Right Hand (main-hand) slots
+ *  - Supports F hand-swap animation, scroll-wheel right-hand item switching,
+ *    keycard swipe animation, raised 8x12 tactical map, and raised Camcorder
+ *    with real-time radiation static/glitch screen in the 8 rooms around a radiation source.
  */
 export class HandheldMap {
   constructor() {
@@ -12,79 +20,70 @@ export class HandheldMap {
     this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.05, 10);
     this.camera.position.set(0, 0, 0);
 
-    // Warm rim lighting specifically for held items
-    const ambient = new THREE.AmbientLight(0xd9c3a3, 1.35);
+    const ambient = new THREE.AmbientLight(0xd9c3a3, 1.38);
     this.scene.add(ambient);
     const keyLight = new THREE.DirectionalLight(0xffe0b2, 1.15);
     keyLight.position.set(0.6, 1.1, 1.2);
     this.scene.add(keyLight);
 
-    // Dynamic 2D canvas for the 8x12 wasteland tactical blueprint
+    // Dynamic 2D canvas for 8x12 tactical map
     this.canvas = document.createElement('canvas');
     this.canvas.width = 1024;
     this.canvas.height = 768;
     this.ctx = this.canvas.getContext('2d');
-
     this.mapTexture = new THREE.CanvasTexture(this.canvas);
     this.mapTexture.colorSpace = THREE.SRGBColorSpace;
     this.mapTexture.anisotropy = 4;
 
-    // Left-hand map root
-    this.root = new THREE.Group();
-    this.scene.add(this.root);
+    // Dynamic 2D canvas for Camcorder LCD screen
+    this.camCanvas = document.createElement('canvas');
+    this.camCanvas.width = 512;
+    this.camCanvas.height = 320;
+    this.camCtx = this.camCanvas.getContext('2d');
+    this.camTexture = new THREE.CanvasTexture(this.camCanvas);
+    this.camTexture.colorSpace = THREE.SRGBColorSpace;
+    this.camTexture.anisotropy = 4;
 
-    // Right-hand keycard root
-    this.cardRoot = new THREE.Group();
-    this.scene.add(this.cardRoot);
-    this.cardLedMat = null;
-    this.swipeAnim = 0; // > 0 while playing swipe animation
-    this.swipeFlashTimer = 0;
+    // Hand mount containers
+    this.leftMount = new THREE.Group();
+    this.rightMount = new THREE.Group();
+    this.scene.add(this.leftMount);
+    this.scene.add(this.rightMount);
 
-    this.isRaised = false;
+    // Equipment state
+    this.leftItem = 'map';
+    this.rightItem = 'keycard';
+    this.raisedHand = null; // null | 'left' | 'right'
+    this.raiseProgressLeft = 0;
+    this.raiseProgressRight = 0;
     this.revealAll = false;
-    this.raiseProgress = 0; // 0 = lower-left carry, 1 = raised close to eye
+
+    // Animations
+    this.swapState = { active: false, progress: 0, swapped: false };
+    this.rightSwitchState = { active: false, progress: 0, pendingItem: null };
+    this.swipeAnim = 0;
+    this.swipeFlashTimer = 0;
+    this.cardLedMat = null;
+    this.recLedMat = null;
+
     this.bobTime = 0;
     this.swayX = 0;
     this.swayY = 0;
+    this.lastCamScreenUpdate = 0;
 
-    this._buildMapViewmodel();
-    this._buildKeycardViewmodel();
+    // Build all 3 item meshes
+    this.models = {
+      map: this._buildMapModel(),
+      keycard: this._buildKeycardModel(),
+      camcorder: this._buildCamcorderModel(),
+    };
+
+    this._attachModelsToHands();
   }
 
-  _buildMapViewmodel() {
-    const boardGeo = new THREE.BoxGeometry(0.42, 0.325, 0.012);
-    const boardMat = new THREE.MeshStandardMaterial({
-      color: 0x3b2f26,
-      roughness: 0.85,
-      metalness: 0.45,
-    });
-    const board = new THREE.Mesh(boardGeo, boardMat);
-    this.root.add(board);
-
-    const clipMat = new THREE.MeshStandardMaterial({
-      color: 0x6f685f,
-      roughness: 0.48,
-      metalness: 0.82,
-    });
-    const clipBase = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.028, 0.018), clipMat);
-    clipBase.position.set(0, 0.156, 0.008);
-    this.root.add(clipBase);
-
-    const clipBar = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.09, 10), clipMat);
-    clipBar.rotation.z = Math.PI / 2;
-    clipBar.position.set(0, 0.165, 0.016);
-    this.root.add(clipBar);
-
-    const paperGeo = new THREE.PlaneGeometry(0.39, 0.292);
-    const paperMat = new THREE.MeshStandardMaterial({
-      map: this.mapTexture,
-      roughness: 0.92,
-      metalness: 0.02,
-    });
-    const paper = new THREE.Mesh(paperGeo, paperMat);
-    paper.position.set(0, -0.004, 0.0072);
-    this.root.add(paper);
-
+  _buildHandMesh(side = 1) {
+    // side: -1 for left hand, +1 for right hand
+    const g = new THREE.Group();
     const gloveMat = new THREE.MeshStandardMaterial({
       color: 0x3a322b,
       roughness: 0.94,
@@ -96,24 +95,50 @@ export class HandheldMap {
       metalness: 0.02,
     });
 
-    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.015, 0.042, 6, 10), gloveMat);
-    thumb.position.set(-0.2, -0.03, 0.018);
-    thumb.rotation.set(0.2, 0.1, -0.45);
-    this.root.add(thumb);
+    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.088, 0.046), gloveMat);
+    palm.position.set(side * 0.075, -0.07, -0.008);
+    palm.rotation.set(0.15, -side * 0.12, -side * 0.2);
+    g.add(palm);
 
-    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.095, 0.048), gloveMat);
-    palm.position.set(-0.228, -0.075, -0.005);
-    palm.rotation.set(0.15, 0.1, 0.18);
-    this.root.add(palm);
-
-    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.045, 0.34, 10), sleeveMat);
-    forearm.position.set(-0.285, -0.25, -0.045);
-    forearm.rotation.set(0.32, 0.1, -0.35);
-    this.root.add(forearm);
+    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.043, 0.34, 10), sleeveMat);
+    forearm.position.set(side * 0.14, -0.24, -0.05);
+    forearm.rotation.set(0.32, -side * 0.12, side * 0.35);
+    g.add(forearm);
+    return g;
   }
 
-  _buildKeycardViewmodel() {
-    // Procedural weathered access keycard texture
+  _buildMapModel() {
+    const group = new THREE.Group();
+    const board = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.325, 0.012),
+      new THREE.MeshStandardMaterial({ color: 0x3b2f26, roughness: 0.85, metalness: 0.45 })
+    );
+    group.add(board);
+
+    const clipMat = new THREE.MeshStandardMaterial({
+      color: 0x6f685f,
+      roughness: 0.48,
+      metalness: 0.82,
+    });
+    const clipBase = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.028, 0.018), clipMat);
+    clipBase.position.set(0, 0.156, 0.008);
+    const clipBar = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.09, 10), clipMat);
+    clipBar.rotation.z = Math.PI / 2;
+    clipBar.position.set(0, 0.165, 0.016);
+    group.add(clipBase, clipBar);
+
+    const paper = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.39, 0.292),
+      new THREE.MeshStandardMaterial({ map: this.mapTexture, roughness: 0.92, metalness: 0.02 })
+    );
+    paper.position.set(0, -0.004, 0.0072);
+    group.add(paper);
+
+    return group;
+  }
+
+  _buildKeycardModel() {
+    const group = new THREE.Group();
     const c = document.createElement('canvas');
     c.width = 256;
     c.height = 160;
@@ -125,7 +150,6 @@ export class HandheldMap {
     ctx.fillRect(0, 0, 256, 36);
     ctx.fillRect(0, 126, 256, 34);
 
-    // Hazard stripe accent
     ctx.fillStyle = '#e6ad42';
     for (let x = -20; x < 276; x += 24) {
       ctx.beginPath();
@@ -137,7 +161,6 @@ export class HandheldMap {
       ctx.fill();
     }
 
-    // Gold RFID chip
     ctx.fillStyle = '#e6cb7a';
     ctx.fillRect(22, 54, 42, 32);
     ctx.strokeStyle = '#6b5320';
@@ -156,61 +179,204 @@ export class HandheldMap {
 
     const cardTex = new THREE.CanvasTexture(c);
     cardTex.colorSpace = THREE.SRGBColorSpace;
-
     const cardMat = new THREE.MeshStandardMaterial({
       map: cardTex,
       roughness: 0.45,
       metalness: 0.3,
     });
-    const cardEdgeMat = new THREE.MeshStandardMaterial({
+    const edgeMat = new THREE.MeshStandardMaterial({
       color: 0x26201a,
       roughness: 0.6,
       metalness: 0.5,
     });
 
     const cardMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(0.115, 0.072, 0.004),
-      [cardEdgeMat, cardEdgeMat, cardEdgeMat, cardEdgeMat, cardMat, cardMat]
+      new THREE.BoxGeometry(0.135, 0.085, 0.005),
+      [edgeMat, edgeMat, edgeMat, edgeMat, cardMat, cardMat]
     );
-    this.cardRoot.add(cardMesh);
+    group.add(cardMesh);
 
-    // Status LED strip on top edge of keycard
     this.cardLedMat = new THREE.MeshStandardMaterial({
       color: 0xffa840,
       emissive: 0xff8c24,
       emissiveIntensity: 1.5,
       roughness: 0.3,
     });
-    const led = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.007, 0.006), this.cardLedMat);
-    led.position.set(0.034, 0.026, 0.002);
-    this.cardRoot.add(led);
+    const led = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.008, 0.007), this.cardLedMat);
+    led.position.set(0.04, 0.03, 0.002);
+    group.add(led);
 
-    // Gloved right hand & forearm holding the keycard
-    const gloveMat = new THREE.MeshStandardMaterial({
-      color: 0x3a322b,
-      roughness: 0.94,
-      metalness: 0.05,
+    return group;
+  }
+
+  _buildCamcorderModel() {
+    const group = new THREE.Group();
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: 0x2b2926,
+      roughness: 0.72,
+      metalness: 0.42,
     });
-    const sleeveMat = new THREE.MeshStandardMaterial({
-      color: 0x4b4338,
-      roughness: 0.96,
-      metalness: 0.02,
+    const metalMat = new THREE.MeshStandardMaterial({
+      color: 0x524d47,
+      roughness: 0.52,
+      metalness: 0.78,
+    });
+    const gripMat = new THREE.MeshStandardMaterial({
+      color: 0x1d1b18,
+      roughness: 0.92,
+      metalness: 0.1,
     });
 
-    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.013, 0.036, 6, 10), gloveMat);
-    thumb.position.set(0.042, -0.026, 0.014);
-    thumb.rotation.set(0.2, -0.1, 0.48);
-    this.cardRoot.add(thumb);
+    // Main rugged camcorder housing
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.125, 0.22), bodyMat);
+    group.add(body);
 
-    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.084, 0.044), gloveMat);
-    palm.position.set(0.072, -0.064, -0.008);
-    palm.rotation.set(0.15, -0.12, -0.2);
-    this.cardRoot.add(palm);
+    // Top carry handle
+    const handleTop = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.022, 0.17), gripMat);
+    handleTop.position.set(0, 0.095, -0.01);
+    const handleFront = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.042, 0.024), gripMat);
+    handleFront.position.set(0, 0.075, -0.082);
+    const handleRear = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.042, 0.024), gripMat);
+    handleRear.position.set(0, 0.075, 0.062);
+    group.add(handleTop, handleFront, handleRear);
 
-    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.042, 0.32, 10), sleeveMat);
-    forearm.position.set(0.135, -0.23, -0.05);
-    forearm.rotation.set(0.32, -0.12, 0.34);
-    this.cardRoot.add(forearm);
+    // Front lens barrel
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.048, 0.07, 16), metalMat);
+    lens.rotation.x = Math.PI / 2;
+    lens.position.set(0, 0.005, -0.14);
+    group.add(lens);
+
+    // Rear large LCD viewfinder screen bezel + live emissive screen facing player (+Z)
+    const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.245, 0.158, 0.016), gripMat);
+    bezel.position.set(0, 0.0, 0.114);
+    group.add(bezel);
+
+    const screenMat = new THREE.MeshBasicMaterial({ map: this.camTexture });
+    const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.224, 0.14), screenMat);
+    screen.position.set(0, 0.0, 0.1235);
+    group.add(screen);
+
+    // Blinking red REC LED
+    this.recLedMat = new THREE.MeshStandardMaterial({
+      color: 0xff3b2f,
+      emissive: 0xff2418,
+      emissiveIntensity: 2.0,
+      roughness: 0.3,
+    });
+    const recLed = new THREE.Mesh(new THREE.SphereGeometry(0.007, 8, 8), this.recLedMat);
+    recLed.position.set(0.105, 0.066, 0.123);
+    group.add(recLed);
+
+    return group;
+  }
+
+  _attachModelsToHands() {
+    // Clear mounts
+    while (this.leftMount.children.length > 0) this.leftMount.remove(this.leftMount.children[0]);
+    while (this.rightMount.children.length > 0) this.rightMount.remove(this.rightMount.children[0]);
+
+    // Rebuild hands + attach current items
+    this.leftMount.add(this._buildHandMesh(-1));
+    this.rightMount.add(this._buildHandMesh(1));
+
+    if (this.models[this.leftItem]) {
+      this.leftMount.add(this.models[this.leftItem]);
+    }
+    if (this.models[this.rightItem]) {
+      this.rightMount.add(this.models[this.rightItem]);
+    }
+  }
+
+  getEquippedState() {
+    return {
+      leftItem: this.leftItem,
+      rightItem: this.rightItem,
+      raisedHand: this.raisedHand,
+    };
+  }
+
+  hasItemInHands(itemId) {
+    return this.leftItem === itemId || this.rightItem === itemId;
+  }
+
+  isCamcorderRaised() {
+    return (
+      (this.raisedHand === 'right' && this.rightItem === 'camcorder') ||
+      (this.raisedHand === 'left' && this.leftItem === 'camcorder')
+    );
+  }
+
+  /**
+   * Press F: animated swap of Left Hand (off-hand) and Right Hand (main-hand).
+   */
+  swapHands(onSwapped) {
+    if (this.swapState.active || this.rightSwitchState.active) return false;
+    this.raisedHand = null;
+    this.swapState = { active: true, progress: 0, swapped: false, onSwapped };
+    return true;
+  }
+
+  /**
+   * Mouse Wheel: cycles Right-Hand item across items not currently in Left Hand.
+   */
+  cycleRightItem(dir = 1, onChanged) {
+    if (this.swapState.active || this.rightSwitchState.active) return false;
+    const pool = ITEM_DEFS.map((i) => i.id).filter((id) => id !== this.leftItem);
+    if (pool.length <= 1) return false;
+    const curIdx = pool.indexOf(this.rightItem);
+    const nextIdx = (curIdx + (dir >= 0 ? 1 : -1) + pool.length) % pool.length;
+    const nextItem = pool[nextIdx];
+    return this.selectRightItem(nextItem, onChanged);
+  }
+
+  selectRightItem(itemId, onChanged) {
+    if (this.swapState.active || this.rightSwitchState.active) return false;
+    if (itemId === this.rightItem) return false;
+    // If requested item is currently in left hand, perform a full F hand-swap instead!
+    if (itemId === this.leftItem) {
+      return this.swapHands(onChanged);
+    }
+    if (this.raisedHand === 'right') this.raisedHand = null;
+    this.rightSwitchState = {
+      active: true,
+      progress: 0,
+      pendingItem: itemId,
+      swapped: false,
+      onChanged,
+    };
+    return true;
+  }
+
+  /**
+   * Right-Click: raises/lowers the inspectable main-hand item (Camcorder or Map),
+   * or falls back to raising the off-hand inspectable item if main hand is Keycard.
+   */
+  toggleRaisePrimary() {
+    if (this.raisedHand) {
+      this.raisedHand = null;
+      return;
+    }
+    if (this.rightItem === 'camcorder' || this.rightItem === 'map') {
+      this.raisedHand = 'right';
+    } else if (this.leftItem === 'map' || this.leftItem === 'camcorder') {
+      this.raisedHand = 'left';
+    }
+  }
+
+  /**
+   * M / Tab: specifically raises/lowers the Map if held in either hand.
+   */
+  toggleRaiseMap() {
+    if (this.leftItem === 'map') {
+      this.raisedHand = this.raisedHand === 'left' ? null : 'left';
+    } else if (this.rightItem === 'map') {
+      this.raisedHand = this.raisedHand === 'right' ? null : 'right';
+    }
+  }
+
+  toggleRevealAll() {
+    this.revealAll = !this.revealAll;
+    return this.revealAll;
   }
 
   triggerKeycardSwipe(opened = true) {
@@ -228,19 +394,6 @@ export class HandheldMap {
     }
   }
 
-  toggleRaise() {
-    this.isRaised = !this.isRaised;
-  }
-
-  setRaised(val) {
-    this.isRaised = val;
-  }
-
-  toggleRevealAll() {
-    this.revealAll = !this.revealAll;
-    return this.revealAll;
-  }
-
   addMouseSway(dx, dy) {
     this.swayX = THREE.MathUtils.clamp(this.swayX - dx * 0.00018, -0.022, 0.022);
     this.swayY = THREE.MathUtils.clamp(this.swayY + dy * 0.00018, -0.018, 0.018);
@@ -249,6 +402,171 @@ export class HandheldMap {
   onResize(width, height) {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+  }
+
+  /**
+   * Renders the Camcorder LCD screen with live VHS UI and radiation interference glitching
+   * whenever the player is inside a radiation source room or any of its 8 surrounding rooms.
+   */
+  updateCamcorderScreen(elapsed, roomCode, radStatus) {
+    // Throttle canvas redraw to ~24fps for authentic VHS feel and high performance
+    if (elapsed - this.lastCamScreenUpdate < 0.042) return;
+    this.lastCamScreenUpdate = elapsed;
+
+    const ctx = this.camCtx;
+    const W = this.camCanvas.width;
+    const H = this.camCanvas.height;
+    const radLevel = radStatus ? radStatus.level : 0;
+    const raised = this.isCamcorderRaised();
+
+    // Base dark olive night-vision CRT background
+    ctx.fillStyle = radLevel > 0 ? '#111812' : '#0f1610';
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle simulated camera viewfinder grid/frame
+    ctx.strokeStyle = 'rgba(130, 210, 145, 0.16)';
+    ctx.lineWidth = 1;
+    for (let y = 0; y < H; y += 6) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+    }
+
+    // Center viewfinder brackets
+    ctx.strokeStyle = radLevel > 0 ? 'rgba(235, 255, 130, 0.55)' : 'rgba(155, 235, 168, 0.55)';
+    ctx.lineWidth = 2;
+    const bx = W * 0.5;
+    const by = H * 0.5;
+    ctx.beginPath();
+    ctx.moveTo(bx - 42, by - 24);
+    ctx.lineTo(bx - 42, by - 36);
+    ctx.lineTo(bx - 28, by - 36);
+    ctx.moveTo(bx + 42, by - 24);
+    ctx.lineTo(bx + 42, by - 36);
+    ctx.lineTo(bx + 28, by - 36);
+    ctx.moveTo(bx - 42, by + 24);
+    ctx.lineTo(bx - 42, by + 36);
+    ctx.lineTo(bx - 28, by + 36);
+    ctx.moveTo(bx + 42, by + 24);
+    ctx.lineTo(bx + 42, by + 36);
+    ctx.lineTo(bx + 28, by + 36);
+    ctx.stroke();
+
+    // Top HUD: REC blink + room code + clock
+    const blink = Math.floor(elapsed * 2) % 2 === 0;
+    if (blink) {
+      ctx.fillStyle = '#ff3b2f';
+      ctx.beginPath();
+      ctx.arc(28, 28, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#d7f5dc';
+    ctx.font = 'bold 20px Consolas, monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText('REC  VHS-RAD', 44, 35);
+
+    ctx.textAlign = 'right';
+    const secs = Math.floor(elapsed);
+    const mm = String(Math.floor(secs / 60)).padStart(2, '0');
+    const ss = String(secs % 60).padStart(2, '0');
+    ctx.fillText(`CELL ${roomCode}  ${mm}:${ss}`, W - 20, 35);
+
+    // Signal waveform along bottom
+    ctx.strokeStyle = radLevel > 0 ? '#d8ff4d' : '#63db7c';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    for (let x = 20; x < W - 20; x += 6) {
+      const baseNoise = Math.sin(x * 0.08 + elapsed * 10) * 3;
+      const spike =
+        radLevel > 0 ? (Math.random() - 0.5) * (36 + radLevel * 54) : 0;
+      const y = H - 56 + baseNoise + spike;
+      if (x === 20) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // Bottom status bar
+    ctx.font = 'bold 18px Consolas, monospace';
+    ctx.textAlign = 'left';
+    if (radLevel === 0) {
+      ctx.fillStyle = '#80e696';
+      ctx.fillText('SIGNAL: CLEAR  |  0.11 uSv/h', 20, H - 18);
+    } else if (radStatus.isSource) {
+      ctx.fillStyle = '#ff5940';
+      ctx.fillText('☢ CRITICAL RADIATION SOURCE!', 20, H - 18);
+    } else {
+      ctx.fillStyle = '#f5e15b';
+      ctx.fillText('⚠ RAD INTERFERENCE DETECTED', 20, H - 18);
+    }
+
+    // HEAVY RADIATION SCREEN GLITCH / 花屏 when inside 8 surrounding rooms or source room!
+    if (radLevel > 0) {
+      const power = raised ? radLevel : radLevel * 0.72;
+
+      // 1. Horizontal sync tear bands & RGB color corruption bars
+      const barCount = Math.floor(8 + power * 18);
+      for (let i = 0; i < barCount; i++) {
+        const y = Math.random() * H;
+        const h = 3 + Math.random() * (14 * power);
+        const roll = Math.random();
+        if (roll < 0.32) {
+          ctx.fillStyle = `rgba(255, 40, 180, ${0.22 + Math.random() * 0.38})`;
+        } else if (roll < 0.64) {
+          ctx.fillStyle = `rgba(60, 255, 220, ${0.22 + Math.random() * 0.38})`;
+        } else if (roll < 0.85) {
+          ctx.fillStyle = `rgba(215, 255, 70, ${0.25 + Math.random() * 0.4})`;
+        } else {
+          ctx.fillStyle = `rgba(245, 245, 245, ${0.35 + Math.random() * 0.45})`;
+        }
+        const x = (Math.random() - 0.2) * W * 0.5;
+        const w = W * (0.35 + Math.random() * 0.75);
+        ctx.fillRect(x, y, w, h);
+      }
+
+      // 2. Dense TV snow / static noise blocks (花屏雪花点)
+      const snowCount = Math.floor(140 + power * 360);
+      for (let i = 0; i < snowCount; i++) {
+        const sx = Math.random() * W;
+        const sy = Math.random() * H;
+        const sw = 2 + Math.random() * 10;
+        const sh = 2 + Math.random() * 5;
+        const bright = Math.floor(150 + Math.random() * 105);
+        ctx.fillStyle = `rgba(${bright}, ${bright}, ${bright}, ${0.35 + Math.random() * 0.55})`;
+        ctx.fillRect(sx, sy, sw, sh);
+      }
+
+      // 3. Rolling thick VHS tracking distortion band
+      const bandY = ((elapsed * 140) % (H + 60)) - 30;
+      ctx.fillStyle = 'rgba(220, 255, 210, 0.28)';
+      ctx.fillRect(0, bandY, W, 18 + Math.random() * 18);
+
+      // 4. Center glitching warning banner
+      if (Math.random() > 0.22) {
+        const jitterX = (Math.random() - 0.5) * 14;
+        const jitterY = (Math.random() - 0.5) * 10;
+        ctx.font = 'bold 28px Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(255, 45, 90, 0.8)';
+        ctx.fillText(
+          radStatus.isSource ? '☢ RAD OVERLOAD ☢' : '⚠ RADIATION NEARBY ⚠',
+          W * 0.5 + jitterX - 3,
+          H * 0.5 + jitterY
+        );
+        ctx.fillStyle = 'rgba(90, 255, 230, 0.88)';
+        ctx.fillText(
+          radStatus.isSource ? '☢ RAD OVERLOAD ☢' : '⚠ RADIATION NEARBY ⚠',
+          W * 0.5 + jitterX + 3,
+          H * 0.5 + jitterY
+        );
+      }
+    }
+
+    if (this.recLedMat) {
+      this.recLedMat.emissiveIntensity = blink ? 2.4 : 0.3;
+    }
+
+    this.camTexture.needsUpdate = true;
   }
 
   /**
@@ -274,15 +592,6 @@ export class HandheldMap {
     ctx.moveTo(0, H * 0.52);
     ctx.lineTo(W, H * 0.52);
     ctx.stroke();
-
-    const stain = ctx.createRadialGradient(840, 140, 12, 840, 140, 95);
-    stain.addColorStop(0, 'rgba(92, 62, 32, 0.16)');
-    stain.addColorStop(0.75, 'rgba(92, 62, 32, 0.08)');
-    stain.addColorStop(1, 'rgba(92, 62, 32, 0)');
-    ctx.fillStyle = stain;
-    ctx.beginPath();
-    ctx.arc(840, 140, 95, 0, Math.PI * 2);
-    ctx.fill();
 
     ctx.strokeStyle = '#33291f';
     ctx.lineWidth = 4;
@@ -353,6 +662,8 @@ export class HandheldMap {
 
         if (r === playerR && c === playerC) {
           ctx.fillStyle = 'rgba(206, 126, 44, 0.48)';
+        } else if (cell.hasRadiationSource) {
+          ctx.fillStyle = 'rgba(130, 198, 48, 0.42)';
         } else if (cell.archetype === 'EXIT') {
           ctx.fillStyle = 'rgba(54, 158, 86, 0.45)';
         } else if (cell.archetype === 'ENTRY') {
@@ -364,10 +675,9 @@ export class HandheldMap {
         }
         ctx.fillRect(x + 2, y + 2, cellSize - 4, cellSize - 4);
 
-        const wallColor = '#251d15';
         const doorGap = cellSize * 0.34;
         const seg = (cellSize - doorGap) * 0.5;
-        ctx.strokeStyle = wallColor;
+        ctx.strokeStyle = '#251d15';
         ctx.lineWidth = 3.5;
 
         ctx.beginPath();
@@ -419,11 +729,37 @@ export class HandheldMap {
           ctx.font = 'bold 14px Consolas, monospace';
           ctx.textAlign = 'center';
           ctx.fillText('EXIT', x + cellSize * 0.5, y + cellSize * 0.5 + 1);
+        } else if (cell.hasRadiationSource) {
+          ctx.fillStyle = '#244d0a';
+          ctx.font = 'bold 20px Consolas, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText('☢', x + cellSize * 0.5, y + cellSize * 0.5 + 1);
         }
       }
     }
 
-    // Highlight the single currently open blast door in bright green on the map
+    // In Full Blueprint Mode (G), draw subtle 3x3 dashed interference boxes around each radiation source
+    if (this.revealAll && layout.radiationSources) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(72, 138, 18, 0.58)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      for (const src of layout.radiationSources) {
+        const c0 = Math.max(0, src.c - 1);
+        const r0 = Math.max(0, src.r - 1);
+        const c1 = Math.min(CONFIG.GRID_COLS - 1, src.c + 1);
+        const r1 = Math.min(CONFIG.GRID_ROWS - 1, src.r + 1);
+        ctx.strokeRect(
+          originX + c0 * cellSize + 3,
+          originY + r0 * cellSize + 3,
+          (c1 - c0 + 1) * cellSize - 6,
+          (r1 - r0 + 1) * cellSize - 6
+        );
+      }
+      ctx.restore();
+    }
+
+    // Active single open door marker
     if (activeDoor) {
       const dx = originX + (activeDoor.cx / CONFIG.ROOM_SIZE) * cellSize;
       const dy = originY + (activeDoor.cz / CONFIG.ROOM_SIZE) * cellSize;
@@ -471,41 +807,112 @@ export class HandheldMap {
     ctx.fillStyle = '#33281d';
     ctx.font = 'bold 16px Consolas, monospace';
     ctx.textAlign = 'left';
-    ctx.fillText('▲ 当前位置   |   ● 当前刷卡开启的唯一防爆门   |   EXIT 地表出口', 42, H - 46);
+    ctx.fillText('▲ 位置  |  ● 唯一开门  |  ☢ 辐射源(周围8格花屏)  |  EXIT 出口', 42, H - 46);
     ctx.textAlign = 'right';
-    ctx.fillText('[M / 右键] 举起地图   [G] 全图/迷雾', W - 42, H - 46);
+    ctx.fillText('[G] 全图/迷雾', W - 42, H - 46);
 
     this.mapTexture.needsUpdate = true;
   }
 
-  update(dt, moveSpeedRatio) {
-    const target = this.isRaised ? 1 : 0;
-    this.raiseProgress += (target - this.raiseProgress) * Math.min(1, dt * 10);
+  _getPoseForItem(itemId, side, raiseP) {
+    // side: -1 for left hand, +1 for right hand
+    if (itemId === 'map') {
+      return {
+        x: THREE.MathUtils.lerp(side * 0.27, 0.0, raiseP),
+        y: THREE.MathUtils.lerp(-0.21, -0.025, raiseP),
+        z: THREE.MathUtils.lerp(-0.56, -0.43, raiseP),
+        rx: THREE.MathUtils.lerp(-0.36, -0.06, raiseP),
+        ry: THREE.MathUtils.lerp(-side * 0.34, 0.02, raiseP),
+        rz: THREE.MathUtils.lerp(side * 0.08, 0.0, raiseP),
+      };
+    }
+    if (itemId === 'camcorder') {
+      return {
+        x: THREE.MathUtils.lerp(side * 0.26, 0.0, raiseP),
+        y: THREE.MathUtils.lerp(-0.185, -0.015, raiseP),
+        z: THREE.MathUtils.lerp(-0.46, -0.34, raiseP),
+        rx: THREE.MathUtils.lerp(-0.12, 0.0, raiseP),
+        ry: THREE.MathUtils.lerp(-side * 0.22, 0.0, raiseP),
+        rz: THREE.MathUtils.lerp(side * 0.05, 0.0, raiseP),
+      };
+    }
+    // keycard
+    return {
+      x: side * 0.24,
+      y: -0.185,
+      z: -0.44,
+      rx: -0.25,
+      ry: -side * 0.38,
+      rz: side * 0.12,
+    };
+  }
 
+  update(dt, moveSpeedRatio) {
+    // 1. Advance F hand-swap animation
+    let swapDipY = 0;
+    let swapCrossX = 0;
+    let swapRoll = 0;
+    if (this.swapState.active) {
+      this.swapState.progress += dt * 3.1;
+      if (this.swapState.progress >= 0.5 && !this.swapState.swapped) {
+        this.swapState.swapped = true;
+        const tmp = this.leftItem;
+        this.leftItem = this.rightItem;
+        this.rightItem = tmp;
+        this._attachModelsToHands();
+        if (this.swapState.onSwapped) this.swapState.onSwapped();
+      }
+      if (this.swapState.progress >= 1.0) {
+        this.swapState.active = false;
+        this.swapState.progress = 0;
+      } else {
+        const bell = Math.sin(this.swapState.progress * Math.PI);
+        swapDipY = -bell * 0.24;
+        swapCrossX = bell * 0.16;
+        swapRoll = bell * 0.38;
+      }
+    }
+
+    // 2. Advance right-hand scroll-switch animation
+    let rightSwitchDipY = 0;
+    let rightSwitchRotX = 0;
+    if (this.rightSwitchState.active) {
+      this.rightSwitchState.progress += dt * 4.2;
+      if (this.rightSwitchState.progress >= 0.5 && !this.rightSwitchState.swapped) {
+        this.rightSwitchState.swapped = true;
+        this.rightItem = this.rightSwitchState.pendingItem;
+        this._attachModelsToHands();
+        if (this.rightSwitchState.onChanged) this.rightSwitchState.onChanged();
+      }
+      if (this.rightSwitchState.progress >= 1.0) {
+        this.rightSwitchState.active = false;
+        this.rightSwitchState.progress = 0;
+      } else {
+        const bell = Math.sin(this.rightSwitchState.progress * Math.PI);
+        rightSwitchDipY = -bell * 0.28;
+        rightSwitchRotX = -bell * 0.55;
+      }
+    }
+
+    // 3. Raise/lower smoothing
+    const targetL = this.raisedHand === 'left' ? 1 : 0;
+    const targetR = this.raisedHand === 'right' ? 1 : 0;
+    this.raiseProgressLeft += (targetL - this.raiseProgressLeft) * Math.min(1, dt * 10);
+    this.raiseProgressRight += (targetR - this.raiseProgressRight) * Math.min(1, dt * 10);
+
+    // 4. Sway & walking bob
     this.swayX += (0 - this.swayX) * Math.min(1, dt * 8);
     this.swayY += (0 - this.swayY) * Math.min(1, dt * 8);
 
     if (moveSpeedRatio > 0.05) {
       this.bobTime += dt * (6.5 + moveSpeedRatio * 4.2);
     }
-    const bobAmp = moveSpeedRatio * (this.isRaised ? 0.004 : 0.012);
+    const anyRaised = this.raisedHand !== null;
+    const bobAmp = moveSpeedRatio * (anyRaised ? 0.004 : 0.012);
     const bobX = Math.cos(this.bobTime * 0.5) * bobAmp;
     const bobY = Math.abs(Math.sin(this.bobTime)) * bobAmp;
 
-    // 1. Left-hand map animation
-    const p = this.raiseProgress;
-    const posX = THREE.MathUtils.lerp(-0.27, 0.0, p) + bobX + this.swayX;
-    const posY = THREE.MathUtils.lerp(-0.21, -0.025, p) - bobY + this.swayY;
-    const posZ = THREE.MathUtils.lerp(-0.56, -0.43, p);
-
-    const rotX = THREE.MathUtils.lerp(-0.36, -0.06, p);
-    const rotY = THREE.MathUtils.lerp(0.34, 0.02, p);
-    const rotZ = THREE.MathUtils.lerp(-0.08, 0.0, p);
-
-    this.root.position.set(posX, posY, posZ);
-    this.root.rotation.set(rotX, rotY, rotZ);
-
-    // 2. Right-hand keycard animation (dips slightly when map is raised, thrusts forward on swipe)
+    // 5. Keycard swipe impulse
     if (this.swipeAnim > 0) {
       this.swipeAnim = Math.max(0, this.swipeAnim - dt * 3.4);
     }
@@ -517,17 +924,38 @@ export class HandheldMap {
         this.cardLedMat.emissiveIntensity = 1.5;
       }
     }
-
     const swipePulse = Math.sin(this.swipeAnim * Math.PI);
-    const cX = THREE.MathUtils.lerp(0.24, 0.34, p) - swipePulse * 0.13 - bobX + this.swayX;
-    const cY = THREE.MathUtils.lerp(-0.185, -0.28, p) + swipePulse * 0.095 - bobY + this.swayY;
-    const cZ = -0.44 - swipePulse * 0.16;
+    const leftSwipe = this.leftItem === 'keycard' ? swipePulse : 0;
+    const rightSwipe = this.rightItem === 'keycard' ? swipePulse : 0;
 
-    this.cardRoot.position.set(cX, cY, cZ);
-    this.cardRoot.rotation.set(
-      -0.25 + swipePulse * 0.35,
-      -0.38 + swipePulse * 0.28,
-      0.12 - swipePulse * 0.32
+    // Dip the non-raised hand out of the way when the other hand is raised
+    const leftClearDip = this.raiseProgressRight * -0.14;
+    const rightClearDip = this.raiseProgressLeft * -0.14;
+
+    // Apply Left Hand pose
+    const poseL = this._getPoseForItem(this.leftItem, -1, this.raiseProgressLeft);
+    this.leftMount.position.set(
+      poseL.x + swapCrossX + leftSwipe * 0.13 + bobX + this.swayX,
+      poseL.y + swapDipY + leftClearDip + leftSwipe * 0.095 - bobY + this.swayY,
+      poseL.z - leftSwipe * 0.16
+    );
+    this.leftMount.rotation.set(
+      poseL.rx + leftSwipe * 0.35,
+      poseL.ry - leftSwipe * 0.25,
+      poseL.rz - swapRoll + leftSwipe * 0.3
+    );
+
+    // Apply Right Hand pose
+    const poseR = this._getPoseForItem(this.rightItem, 1, this.raiseProgressRight);
+    this.rightMount.position.set(
+      poseR.x - swapCrossX - rightSwipe * 0.13 - bobX + this.swayX,
+      poseR.y + swapDipY + rightSwitchDipY + rightClearDip + rightSwipe * 0.095 - bobY + this.swayY,
+      poseR.z - rightSwipe * 0.16
+    );
+    this.rightMount.rotation.set(
+      poseR.rx + rightSwitchRotX + rightSwipe * 0.35,
+      poseR.ry + rightSwipe * 0.25,
+      poseR.rz + swapRoll - rightSwipe * 0.3
     );
   }
 }

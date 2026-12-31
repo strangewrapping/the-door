@@ -9,13 +9,12 @@
     <div id="app">
       <canvas id="game-canvas"></canvas>
 
-      <!-- Subtle vignette -->
       <div id="vignette"></div>
 
       <!-- Minimal HUD -->
       <div id="hud" class="hidden">
         <div id="hud-top-left">
-          <div class="hud-tag">SECTOR GRID 8×12 (24m×24m)</div>
+          <div class="hud-tag">SECTOR GRID 8×12 (16m×16m)</div>
           <div class="hud-room" id="hud-room-code">A-01</div>
           <div class="hud-sub" id="hud-room-type">ENTRY AIRLOCK</div>
         </div>
@@ -23,7 +22,6 @@
         <div id="hud-top-right">
           <div class="hud-stat">已探索 <span id="hud-visited">1</span> / 96</div>
           <div class="hud-stat">布局种子 <span id="hud-seed">#0000</span></div>
-          <div class="hud-stat">权限门卡 <span id="hud-keycard">已持有 (单门激活制)</span></div>
           <div class="hud-stat">当前开门 <span id="hud-active-door">无 (全部密闭)</span></div>
           <div class="hud-stat" id="hud-map-mode">地图: 探索迷雾 [G 切换全图]</div>
         </div>
@@ -32,36 +30,59 @@
         <div id="interact-prompt" class="hidden"></div>
         <div id="sprint-badge" class="hidden">SPRINT // 疾跑中</div>
 
-        <div id="hud-bottom">
-          <span><b>WASD</b> 移动</span>
-          <span><b>Shift</b> 疾跑</span>
-          <span><b>E / 左键</b> 刷门卡开门</span>
-          <span><b>M / 右键</b> 举起地图</span>
-          <span><b>F</b> 手电筒</span>
-          <span><b>G</b> 全图/迷雾</span>
-          <span><b>ESC</b> 设置/暂停</span>
+        <!-- Bottom Equipment Hotbar -->
+        <div id="hotbar-wrap">
+          <div id="hotbar">
+            <div class="hotbar-slot" data-item="keycard">
+              <div class="slot-key">1</div>
+              <div class="slot-hand-badge"></div>
+              <div class="slot-icon">💳</div>
+              <div class="slot-name">权限门卡</div>
+            </div>
+            <div class="hotbar-slot" data-item="camcorder">
+              <div class="slot-key">2</div>
+              <div class="slot-hand-badge"></div>
+              <div class="slot-icon">📹</div>
+              <div class="slot-name">废土录像机</div>
+            </div>
+            <div class="hotbar-slot" data-item="map">
+              <div class="slot-key">3</div>
+              <div class="slot-hand-badge"></div>
+              <div class="slot-icon">🗺️</div>
+              <div class="slot-name">战术地图</div>
+            </div>
+          </div>
+          <div id="hud-bottom">
+            <span><b>WASD+Shift</b> 移动/疾跑</span>
+            <span><b>滚轮</b> 切右手道具</span>
+            <span><b>F</b> 切主副手</span>
+            <span><b>右键</b> 举起主手/录像机</span>
+            <span><b>E / 左键</b> 刷门卡</span>
+            <span><b>T</b> 手电筒</span>
+            <span><b>G</b> 全图/迷雾</span>
+            <span><b>ESC</b> 设置</span>
+          </div>
         </div>
       </div>
 
       <!-- Start / Pause & Settings Overlay -->
       <div id="overlay">
         <div class="panel">
-          <div class="panel-kicker">POST-APOCALYPTIC FACILITY // PROTOTYPE 0.2</div>
+          <div class="panel-kicker">POST-APOCALYPTIC FACILITY // PROTOTYPE 0.3</div>
           <h1>SECTOR 8×12</h1>
           <p class="panel-desc">
-            96 间 24m×24m 网格叠放的封闭废土舱室。左手持战术地图，右手持权限门卡——每次刷卡仅能开启一扇防爆门，开启新门时上一扇门会立即闭合。
+            96 间 16m×16m 封闭废土舱室。滚轮切换右手道具，按 F 切换主副手；用权限门卡单门通行，举起录像机侦测随机辐射源周围 8 格的信号花屏。
           </p>
 
           <div class="panel-grid">
             <div><kbd>WASD</kbd> + <kbd>Shift</kbd> 移动与疾跑</div>
-            <div><kbd>E</kbd> / <kbd>左键</kbd> 刷门卡开关门</div>
-            <div><kbd>M</kbd> / <kbd>右键</kbd> 举起手持地图</div>
-            <div><kbd>F</kbd> 开关废土手电</div>
-            <div><kbd>G</kbd> 切换地图全览 / 迷雾</div>
-            <div><kbd>R</kbd> 重新生成 8×12 布局</div>
+            <div><kbd>滚轮</kbd> / <kbd>1-3</kbd> 切换右手道具</div>
+            <div><kbd>F</kbd> 切换主副手（带动作）</div>
+            <div><kbd>右键</kbd> 举起录像机 / 地图</div>
+            <div><kbd>E</kbd> / <kbd>左键</kbd> 持门卡刷卡开门</div>
+            <div><kbd>T</kbd> 开关手电 · <kbd>G</kbd> 全图预览</div>
           </div>
 
-          <!-- Settings Box -->
           <div class="settings-box">
             <div class="settings-title">控制设置 // SETTINGS</div>
             <div class="setting-row">
@@ -87,7 +108,7 @@
       <!-- Exit Reached Banner -->
       <div id="exit-banner" class="hidden">
         <div class="exit-title">已抵达出口气闸 // SURFACE EXIT</div>
-        <div class="exit-sub">当前为房间布局与门卡机制原型阶段，后续可继续叠加逃生条件与机关。</div>
+        <div class="exit-sub">当前已接入 8×12 舱室布局、单门门卡与辐射源录像机花屏侦测。</div>
         <div class="exit-actions">
           <button id="btn-continue" type="button">继续探索</button>
           <button id="btn-new-layout" type="button" class="secondary">生成新布局</button>

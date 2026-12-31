@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { CONFIG } from './config.js';
 
 /**
- * First-person controller with Pointer Lock, WASD + Shift sprint with FOV kick,
- * configurable mouse sensitivity, flashlight, and smooth circle-vs-AABB collision.
+ * First-person controller with Pointer Lock, WASD + Shift sprint,
+ * F hand-swap, mouse wheel right-hand item switch, T flashlight,
+ * and smooth circle-vs-AABB collision.
  */
 export class PlayerController {
   constructor(camera, domElement, callbacks = {}) {
@@ -24,13 +25,14 @@ export class PlayerController {
     this.isSprinting = false;
     this.headBobTimer = 0;
     this.moveSpeedRatio = 0;
+    this.lastWheelTs = 0;
 
-    // Longer-range wasteland flashlight scaled for 24m x 24m rooms
+    // Wasteland flashlight scaled for 16m x 16m chambers (toggle with T)
     this.flashlightOn = true;
-    this.flashlight = new THREE.SpotLight(0xffe7c2, 42, 38, Math.PI / 4.0, 0.5, 1.35);
-    this.flashlight.position.set(0.18, -0.08, 0);
+    this.flashlight = new THREE.SpotLight(0xffe7c2, 30, 28, Math.PI / 4.0, 0.5, 1.4);
+    this.flashlight.position.set(0.16, -0.08, 0);
     this.flashlightTarget = new THREE.Object3D();
-    this.flashlightTarget.position.set(0, -0.05, -8);
+    this.flashlightTarget.position.set(0, -0.05, -6);
     this.camera.add(this.flashlight);
     this.camera.add(this.flashlightTarget);
     this.flashlight.target = this.flashlightTarget;
@@ -74,22 +76,46 @@ export class PlayerController {
       }
     });
 
+    window.addEventListener(
+      'wheel',
+      (e) => {
+        if (!this.isLocked) return;
+        e.preventDefault();
+        const now = performance.now();
+        if (now - this.lastWheelTs < 140) return;
+        this.lastWheelTs = now;
+        const dir = e.deltaY > 0 ? 1 : -1;
+        if (this.callbacks.onScrollRightItem) {
+          this.callbacks.onScrollRightItem(dir);
+        }
+      },
+      { passive: false }
+    );
+
     window.addEventListener('keydown', (e) => {
       this.keys.add(e.code);
       if (!this.isLocked) return;
 
-      if (e.code === 'KeyM' || e.code === 'Tab') {
-        e.preventDefault();
-        if (this.callbacks.onToggleMap) this.callbacks.onToggleMap();
-      } else if (e.code === 'KeyF') {
+      if (e.code === 'KeyF') {
+        if (this.callbacks.onSwapHands) this.callbacks.onSwapHands();
+      } else if (e.code === 'KeyT') {
         this.flashlightOn = !this.flashlightOn;
         this.flashlight.visible = this.flashlightOn;
+      } else if (e.code === 'KeyM' || e.code === 'Tab') {
+        e.preventDefault();
+        if (this.callbacks.onToggleMap) this.callbacks.onToggleMap();
       } else if (e.code === 'KeyE') {
         if (this.callbacks.onInteract) this.callbacks.onInteract();
       } else if (e.code === 'KeyG') {
         if (this.callbacks.onToggleMapReveal) this.callbacks.onToggleMapReveal();
       } else if (e.code === 'KeyR') {
         if (this.callbacks.onRegenerate) this.callbacks.onRegenerate();
+      } else if (e.code === 'Digit1') {
+        if (this.callbacks.onSelectHotbarSlot) this.callbacks.onSelectHotbarSlot(0);
+      } else if (e.code === 'Digit2') {
+        if (this.callbacks.onSelectHotbarSlot) this.callbacks.onSelectHotbarSlot(1);
+      } else if (e.code === 'Digit3') {
+        if (this.callbacks.onSelectHotbarSlot) this.callbacks.onSelectHotbarSlot(2);
       }
     });
 
@@ -100,11 +126,10 @@ export class PlayerController {
     window.addEventListener('mousedown', (e) => {
       if (!this.isLocked) return;
       if (e.button === 0) {
-        // Left click swipes keycard on nearby door
-        if (this.callbacks.onInteract) this.callbacks.onInteract();
+        if (this.callbacks.onPrimaryAction) this.callbacks.onPrimaryAction();
       } else if (e.button === 2) {
         e.preventDefault();
-        if (this.callbacks.onToggleMap) this.callbacks.onToggleMap();
+        if (this.callbacks.onSecondaryAction) this.callbacks.onSecondaryAction();
       }
     });
 
@@ -186,7 +211,7 @@ export class PlayerController {
     }
 
     this._updateFov(dt);
-    const bobOffset = moving ? Math.sin(this.headBobTimer) * (this.isSprinting ? 0.062 : 0.04) : 0;
+    const bobOffset = moving ? Math.sin(this.headBobTimer) * (this.isSprinting ? 0.056 : 0.038) : 0;
     this._syncCamera(bobOffset);
   }
 

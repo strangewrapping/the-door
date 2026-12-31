@@ -14,9 +14,8 @@ export function createRng(seed) {
 }
 
 /**
- * Generates an 8x12 grid of enclosed rooms connected by blast doors.
- * Guarantees 100% reachability across all 96 cells, adds controlled tactical loops,
- * and places the EXIT room at the maximum shortest-path distance from ENTRY.
+ * Generates an 8x12 grid of enclosed rooms connected by blast doors,
+ * plus randomly placed radiation source rooms.
  */
 export function generateLayout(seed = Math.floor(Math.random() * 9000) + 1000) {
   const rows = CONFIG.GRID_ROWS;
@@ -33,6 +32,7 @@ export function generateLayout(seed = Math.floor(Math.random() * 9000) + 1000) {
         code: formatRoomCode(r, c),
         doors: { N: false, S: false, W: false, E: false },
         archetype: 'BUNKER',
+        hasRadiationSource: false,
         visited: false,
         propSeed: Math.floor(rng() * 100000),
         distanceFromStart: -1,
@@ -41,7 +41,6 @@ export function generateLayout(seed = Math.floor(Math.random() * 9000) + 1000) {
     cells.push(row);
   }
 
-  // Start at top-left edge or randomized outer-west room for natural orientation
   const startR = Math.floor(rng() * rows);
   const startC = 0;
 
@@ -51,7 +50,6 @@ export function generateLayout(seed = Math.floor(Math.random() * 9000) + 1000) {
   visited[startR][startC] = true;
 
   while (stack.length > 0) {
-    // Slight bias toward latest cell (DFS) with occasional random pick for organic bunker feel
     const pickIdx = rng() < 0.85 ? stack.length - 1 : Math.floor(rng() * stack.length);
     const current = stack[pickIdx];
 
@@ -76,7 +74,7 @@ export function generateLayout(seed = Math.floor(Math.random() * 9000) + 1000) {
     stack.push({ r: chosen.nr, c: chosen.nc });
   }
 
-  // 2. Carve extra blast-door loops so the 8x12 complex has alternate routes & intersections
+  // 2. Carve extra blast-door loops
   const closedEdges = [];
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
@@ -89,7 +87,6 @@ export function generateLayout(seed = Math.floor(Math.random() * 9000) + 1000) {
     }
   }
 
-  // Shuffle closed edges and open a fraction
   for (let i = closedEdges.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [closedEdges[i], closedEdges[j]] = [closedEdges[j], closedEdges[i]];
@@ -142,7 +139,39 @@ export function generateLayout(seed = Math.floor(Math.random() * 9000) + 1000) {
     }
   }
 
-  // 5. Build unique door list (each shared door between two adjacent rooms appears once)
+  // 5. Place random radiation sources across the 8x12 grid (never on ENTRY or EXIT)
+  const candidates = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const isStart = r === startR && c === startC;
+      const isExit = r === farthest.r && c === farthest.c;
+      // Avoid placing right next to start room so player doesn't start immediately inside interference
+      const nearStart = Math.max(Math.abs(r - startR), Math.abs(c - startC)) <= 1;
+      if (!isStart && !isExit && !nearStart) {
+        candidates.push({ r, c });
+      }
+    }
+  }
+
+  for (let i = candidates.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+  }
+
+  const radiationSources = [];
+  const targetCount = CONFIG.RADIATION_SOURCE_COUNT;
+  for (const cand of candidates) {
+    if (radiationSources.length >= targetCount) break;
+    // Keep radiation sources spaced apart (at least Chebyshev distance 2) for clean 8-cell zones
+    const tooClose = radiationSources.some(
+      (src) => Math.max(Math.abs(src.r - cand.r), Math.abs(src.c - cand.c)) < 2
+    );
+    if (tooClose) continue;
+    cells[cand.r][cand.c].hasRadiationSource = true;
+    radiationSources.push({ r: cand.r, c: cand.c, code: formatRoomCode(cand.r, cand.c) });
+  }
+
+  // 6. Build unique door list
   const doors = [];
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
@@ -153,7 +182,7 @@ export function generateLayout(seed = Math.floor(Math.random() * 9000) + 1000) {
           cA: c,
           rB: r,
           cB: c + 1,
-          axis: 'Z', // wall runs along Z, doorway connects along X (East-West)
+          axis: 'Z',
         });
       }
       if (r + 1 < rows && cells[r][c].doors.S) {
@@ -163,7 +192,7 @@ export function generateLayout(seed = Math.floor(Math.random() * 9000) + 1000) {
           cA: c,
           rB: r + 1,
           cB: c,
-          axis: 'X', // wall runs along X, doorway connects along Z (North-South)
+          axis: 'X',
         });
       }
     }
@@ -176,6 +205,7 @@ export function generateLayout(seed = Math.floor(Math.random() * 9000) + 1000) {
     totalRooms: rows * cols,
     cells,
     doors,
+    radiationSources,
     start: { r: startR, c: startC, code: formatRoomCode(startR, startC) },
     exit: {
       r: farthest.r,
@@ -183,5 +213,33 @@ export function generateLayout(seed = Math.floor(Math.random() * 9000) + 1000) {
       code: formatRoomCode(farthest.r, farthest.c),
       minSteps: farthest.dist,
     },
+  };
+}
+
+/**
+ * Evaluates radiation interference for room (r, c):
+ * - Inside a radiation source room (dist === 0): level = 1.0 (severe overload)
+ * - In any of the 8 surrounding rooms (Chebyshev dist === 1): level = 0.7 (heavy glitch/static)
+ * - Otherwise: level = 0.0 (clear signal)
+ */
+export function getRadiationStatus(layout, r, c) {
+  let isSource = false;
+  let nearbyCount = 0;
+
+  for (const src of layout.radiationSources) {
+    const cheb = Math.max(Math.abs(src.r - r), Math.abs(src.c - c));
+    if (cheb === 0) {
+      isSource = true;
+    } else if (cheb === 1) {
+      nearbyCount++;
+    }
+  }
+
+  const level = isSource ? 1.0 : nearbyCount > 0 ? Math.min(0.92, 0.68 + (nearbyCount - 1) * 0.12) : 0;
+  return {
+    level,
+    isSource,
+    inRing8: nearbyCount > 0,
+    nearbyCount,
   };
 }
