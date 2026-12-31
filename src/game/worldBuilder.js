@@ -1,11 +1,12 @@
 import * as THREE from 'three';
-import { CONFIG, ROOM_ARCHETYPES } from './config.js';
+import { CONFIG, ROOM_ARCHETYPES, formatRoomCode } from './config.js';
 import { createRng } from './layoutGenerator.js';
 import { createRoomPlaqueMaterial } from './textures.js';
 
 /**
- * Builds the 3D 8x12 enclosed wasteland grid world, sliding blast doors,
- * wasteland props, pooled flickering lights, and AABB collision index.
+ * Builds the 3D 8x12 enclosed wasteland grid world (24m x 24m x 7m per chamber),
+ * keycard-controlled single-active sliding blast doors, card readers,
+ * wasteland vault props, pooled flickering lights, and AABB collision index.
  */
 export class WastelandWorld {
   constructor(scene, materials, layout) {
@@ -17,11 +18,23 @@ export class WastelandWorld {
     this.scene.add(this.root);
 
     this.staticColliders = []; // { minX, maxX, minZ, maxZ }
-    this.doors = []; // animated blast door objects
-    this.roomFixtures = []; // per-room light fixture metadata for pooled PointLights
+    this.doors = []; // keycard-controlled blast door objects
+    this.activeDoor = null; // ONLY ONE door can be open at any time
+    this.roomFixtures = [];
     this.lightPool = [];
     this.exitBeaconLight = null;
     this.exitBeaconMesh = null;
+
+    // Scaled wall material so 24m concrete walls keep crisp tile density
+    this.wallMatFull = this.materials.wall.clone();
+    this.wallMatFull.map = this.materials.wall.map.clone();
+    this.wallMatFull.map.repeat.set(6, 2);
+    this.wallMatFull.map.needsUpdate = true;
+
+    this.wallMatSide = this.materials.wall.clone();
+    this.wallMatSide.map = this.materials.wall.map.clone();
+    this.wallMatSide.map.repeat.set(2.6, 2);
+    this.wallMatSide.map.needsUpdate = true;
 
     this._buildFloorAndCeiling();
     this._buildWallsAndDoors();
@@ -45,10 +58,9 @@ export class WastelandWorld {
     const totalW = CONFIG.GRID_COLS * CONFIG.ROOM_SIZE;
     const totalD = CONFIG.GRID_ROWS * CONFIG.ROOM_SIZE;
 
-    // Clone floor/ceiling materials to set full-grid UV tiling
     const floorMat = this.materials.floor.clone();
     floorMat.map = this.materials.floor.map.clone();
-    floorMat.map.repeat.set(CONFIG.GRID_COLS * 2, CONFIG.GRID_ROWS * 2);
+    floorMat.map.repeat.set(CONFIG.GRID_COLS * 6, CONFIG.GRID_ROWS * 6);
     floorMat.map.needsUpdate = true;
 
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(totalW, totalD), floorMat);
@@ -58,7 +70,7 @@ export class WastelandWorld {
 
     const ceilMat = this.materials.ceiling.clone();
     ceilMat.map = this.materials.ceiling.map.clone();
-    ceilMat.map.repeat.set(CONFIG.GRID_COLS * 2, CONFIG.GRID_ROWS * 2);
+    ceilMat.map.repeat.set(CONFIG.GRID_COLS * 6, CONFIG.GRID_ROWS * 6);
     ceilMat.map.needsUpdate = true;
 
     const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(totalW, totalD), ceilMat);
@@ -84,13 +96,15 @@ export class WastelandWorld {
     const lintelXGeo = new THREE.BoxGeometry(DW, lintelH, T);
     const lintelZGeo = new THREE.BoxGeometry(T, lintelH, DW);
 
-    const framePostGeo = new THREE.BoxGeometry(0.18, DH, T + 0.14);
-    const frameTopXGeo = new THREE.BoxGeometry(DW + 0.32, 0.2, T + 0.14);
-    const frameTopZGeo = new THREE.BoxGeometry(T + 0.14, 0.2, DW + 0.32);
+    const framePostGeo = new THREE.BoxGeometry(0.28, DH, T + 0.22);
+    const frameTopXGeo = new THREE.BoxGeometry(DW + 0.56, 0.3, T + 0.22);
+    const frameTopZGeo = new THREE.BoxGeometry(T + 0.22, 0.3, DW + 0.56);
 
-    const leafXGeo = new THREE.BoxGeometry(DW * 0.5, DH - 0.06, 0.12);
-    const leafZGeo = new THREE.BoxGeometry(0.12, DH - 0.06, DW * 0.5);
-    const ledGeo = new THREE.BoxGeometry(0.32, 0.07, 0.06);
+    const leafXGeo = new THREE.BoxGeometry(DW * 0.5, DH - 0.08, 0.18);
+    const leafZGeo = new THREE.BoxGeometry(0.18, DH - 0.08, DW * 0.5);
+    const ledGeo = new THREE.BoxGeometry(0.56, 0.12, 0.08);
+    const readerBodyGeo = new THREE.BoxGeometry(0.28, 0.42, 0.12);
+    const readerLedGeo = new THREE.BoxGeometry(0.18, 0.08, 0.04);
 
     // 1. Horizontal walls (running along X, at z = r * S)
     for (let r = 0; r <= CONFIG.GRID_ROWS; r++) {
@@ -101,45 +115,56 @@ export class WastelandWorld {
           r > 0 && r < CONFIG.GRID_ROWS && this.layout.cells[r - 1][c].doors.S;
 
         if (!hasDoor) {
-          const wall = new THREE.Mesh(fullWallXGeo, this.materials.wall);
+          const wall = new THREE.Mesh(fullWallXGeo, this.wallMatFull);
           wall.position.set(cx, H * 0.5, cz);
           this.root.add(wall);
           this._addCollider(cx, cz, S, T);
         } else {
-          // Left and right wall segments
           const leftX = c * S + sideW * 0.5;
           const rightX = (c + 1) * S - sideW * 0.5;
 
-          const leftWall = new THREE.Mesh(sideWallXGeo, this.materials.wall);
+          const leftWall = new THREE.Mesh(sideWallXGeo, this.wallMatSide);
           leftWall.position.set(leftX, H * 0.5, cz);
           this.root.add(leftWall);
           this._addCollider(leftX, cz, sideW, T);
 
-          const rightWall = new THREE.Mesh(sideWallXGeo, this.materials.wall);
+          const rightWall = new THREE.Mesh(sideWallXGeo, this.wallMatSide);
           rightWall.position.set(rightX, H * 0.5, cz);
           this.root.add(rightWall);
           this._addCollider(rightX, cz, sideW, T);
 
-          // Top lintel
-          const lintel = new THREE.Mesh(lintelXGeo, this.materials.wall);
+          const lintel = new THREE.Mesh(lintelXGeo, this.wallMatSide);
           lintel.position.set(cx, DH + lintelH * 0.5, cz);
           this.root.add(lintel);
 
           // Heavy steel door frame
           const postL = new THREE.Mesh(framePostGeo, this.materials.doorFrame);
-          postL.position.set(cx - DW * 0.5 - 0.06, DH * 0.5, cz);
+          postL.position.set(cx - DW * 0.5 - 0.1, DH * 0.5, cz);
           const postR = new THREE.Mesh(framePostGeo, this.materials.doorFrame);
-          postR.position.set(cx + DW * 0.5 + 0.06, DH * 0.5, cz);
+          postR.position.set(cx + DW * 0.5 + 0.1, DH * 0.5, cz);
           const frameTop = new THREE.Mesh(frameTopXGeo, this.materials.doorFrame);
-          frameTop.position.set(cx, DH + 0.08, cz);
+          frameTop.position.set(cx, DH + 0.12, cz);
           this.root.add(postL, postR, frameTop);
 
-          // Indicator LEDs on both faces of lintel
-          const ledN = new THREE.Mesh(ledGeo, this.materials.ledAmber);
-          ledN.position.set(cx, DH + 0.24, cz - T * 0.5 - 0.04);
-          const ledS = new THREE.Mesh(ledGeo, this.materials.ledAmber);
-          ledS.position.set(cx, DH + 0.24, cz + T * 0.5 + 0.04);
+          // Overhead status LEDs
+          const ledN = new THREE.Mesh(ledGeo, this.materials.ledRed);
+          ledN.position.set(cx, DH + 0.36, cz - T * 0.5 - 0.05);
+          const ledS = new THREE.Mesh(ledGeo, this.materials.ledRed);
+          ledS.position.set(cx, DH + 0.36, cz + T * 0.5 + 0.05);
           this.root.add(ledN, ledS);
+
+          // Wall-mounted Keycard Readers on both sides
+          const readerOffset = DW * 0.5 + 0.55;
+          const readerN = new THREE.Mesh(readerBodyGeo, this.materials.darkSteel);
+          readerN.position.set(cx + readerOffset, 1.42, cz - T * 0.5 - 0.06);
+          const readerLedN = new THREE.Mesh(readerLedGeo, this.materials.ledAmber);
+          readerLedN.position.set(cx + readerOffset, 1.54, cz - T * 0.5 - 0.13);
+
+          const readerS = new THREE.Mesh(readerBodyGeo, this.materials.darkSteel);
+          readerS.position.set(cx - readerOffset, 1.42, cz + T * 0.5 + 0.06);
+          const readerLedS = new THREE.Mesh(readerLedGeo, this.materials.ledAmber);
+          readerLedS.position.set(cx - readerOffset, 1.54, cz + T * 0.5 + 0.13);
+          this.root.add(readerN, readerLedN, readerS, readerLedS);
 
           // Double-leaf sliding blast door
           const leafL = new THREE.Mesh(leafXGeo, this.materials.doorLeaf);
@@ -150,18 +175,16 @@ export class WastelandWorld {
 
           this.doors.push({
             id: `H_${r}_${c}`,
+            label: `${formatRoomCode(r - 1, c)} ⇄ ${formatRoomCode(r, c)}`,
             axis: 'X',
             cx,
             cz,
             leafL,
             leafR,
-            ledA: ledN,
-            ledB: ledS,
+            leds: [ledN, ledS, readerLedN, readerLedS],
             openAmount: 0,
             targetOpen: 0,
-            closeTimer: 0,
-            manualOpen: false,
-            slideDist: DW * 0.46,
+            slideDist: DW * 0.47,
             collider: {
               minX: cx - DW * 0.5,
               maxX: cx + DW * 0.5,
@@ -182,7 +205,7 @@ export class WastelandWorld {
           c > 0 && c < CONFIG.GRID_COLS && this.layout.cells[r][c - 1].doors.E;
 
         if (!hasDoor) {
-          const wall = new THREE.Mesh(fullWallZGeo, this.materials.wall);
+          const wall = new THREE.Mesh(fullWallZGeo, this.wallMatFull);
           wall.position.set(cx, H * 0.5, cz);
           this.root.add(wall);
           this._addCollider(cx, cz, T, S);
@@ -190,37 +213,54 @@ export class WastelandWorld {
           const topZ = r * S + sideW * 0.5;
           const botZ = (r + 1) * S - sideW * 0.5;
 
-          const topWall = new THREE.Mesh(sideWallZGeo, this.materials.wall);
+          const topWall = new THREE.Mesh(sideWallZGeo, this.wallMatSide);
           topWall.position.set(cx, H * 0.5, topZ);
           this.root.add(topWall);
           this._addCollider(cx, topZ, T, sideW);
 
-          const botWall = new THREE.Mesh(sideWallZGeo, this.materials.wall);
+          const botWall = new THREE.Mesh(sideWallZGeo, this.wallMatSide);
           botWall.position.set(cx, H * 0.5, botZ);
           this.root.add(botWall);
           this._addCollider(cx, botZ, T, sideW);
 
-          const lintel = new THREE.Mesh(lintelZGeo, this.materials.wall);
+          const lintel = new THREE.Mesh(lintelZGeo, this.wallMatSide);
           lintel.position.set(cx, DH + lintelH * 0.5, cz);
           this.root.add(lintel);
 
           const postT = new THREE.Mesh(framePostGeo, this.materials.doorFrame);
           postT.rotation.y = Math.PI / 2;
-          postT.position.set(cx, DH * 0.5, cz - DW * 0.5 - 0.06);
+          postT.position.set(cx, DH * 0.5, cz - DW * 0.5 - 0.1);
           const postB = new THREE.Mesh(framePostGeo, this.materials.doorFrame);
           postB.rotation.y = Math.PI / 2;
-          postB.position.set(cx, DH * 0.5, cz + DW * 0.5 + 0.06);
+          postB.position.set(cx, DH * 0.5, cz + DW * 0.5 + 0.1);
           const frameTop = new THREE.Mesh(frameTopZGeo, this.materials.doorFrame);
-          frameTop.position.set(cx, DH + 0.08, cz);
+          frameTop.position.set(cx, DH + 0.12, cz);
           this.root.add(postT, postB, frameTop);
 
-          const ledW = new THREE.Mesh(ledGeo, this.materials.ledAmber);
+          const ledW = new THREE.Mesh(ledGeo, this.materials.ledRed);
           ledW.rotation.y = Math.PI / 2;
-          ledW.position.set(cx - T * 0.5 - 0.04, DH + 0.24, cz);
-          const ledE = new THREE.Mesh(ledGeo, this.materials.ledAmber);
+          ledW.position.set(cx - T * 0.5 - 0.05, DH + 0.36, cz);
+          const ledE = new THREE.Mesh(ledGeo, this.materials.ledRed);
           ledE.rotation.y = Math.PI / 2;
-          ledE.position.set(cx + T * 0.5 + 0.04, DH + 0.24, cz);
+          ledE.position.set(cx + T * 0.5 + 0.05, DH + 0.36, cz);
           this.root.add(ledW, ledE);
+
+          // Wall-mounted Keycard Readers on both sides
+          const readerOffset = DW * 0.5 + 0.55;
+          const readerW = new THREE.Mesh(readerBodyGeo, this.materials.darkSteel);
+          readerW.rotation.y = Math.PI / 2;
+          readerW.position.set(cx - T * 0.5 - 0.06, 1.42, cz - readerOffset);
+          const readerLedW = new THREE.Mesh(readerLedGeo, this.materials.ledAmber);
+          readerLedW.rotation.y = Math.PI / 2;
+          readerLedW.position.set(cx - T * 0.5 - 0.13, 1.54, cz - readerOffset);
+
+          const readerE = new THREE.Mesh(readerBodyGeo, this.materials.darkSteel);
+          readerE.rotation.y = Math.PI / 2;
+          readerE.position.set(cx + T * 0.5 + 0.06, 1.42, cz + readerOffset);
+          const readerLedE = new THREE.Mesh(readerLedGeo, this.materials.ledAmber);
+          readerLedE.rotation.y = Math.PI / 2;
+          readerLedE.position.set(cx + T * 0.5 + 0.13, 1.54, cz + readerOffset);
+          this.root.add(readerW, readerLedW, readerE, readerLedE);
 
           const leafL = new THREE.Mesh(leafZGeo, this.materials.doorLeaf);
           const leafR = new THREE.Mesh(leafZGeo, this.materials.doorLeaf);
@@ -230,18 +270,16 @@ export class WastelandWorld {
 
           this.doors.push({
             id: `V_${r}_${c}`,
+            label: `${formatRoomCode(r, c - 1)} ⇄ ${formatRoomCode(r, c)}`,
             axis: 'Z',
             cx,
             cz,
             leafL,
             leafR,
-            ledA: ledW,
-            ledB: ledE,
+            leds: [ledW, ledE, readerLedW, readerLedE],
             openAmount: 0,
             targetOpen: 0,
-            closeTimer: 0,
-            manualOpen: false,
-            slideDist: DW * 0.46,
+            slideDist: DW * 0.47,
             collider: {
               minX: cx - T * 0.5,
               maxX: cx + T * 0.5,
@@ -258,7 +296,7 @@ export class WastelandWorld {
     const S = CONFIG.ROOM_SIZE;
     const H = CONFIG.ROOM_HEIGHT;
     const count = (CONFIG.GRID_ROWS + 1) * (CONFIG.GRID_COLS + 1);
-    const pillarGeo = new THREE.BoxGeometry(0.68, H, 0.68);
+    const pillarGeo = new THREE.BoxGeometry(1.4, H, 1.4);
     const inst = new THREE.InstancedMesh(pillarGeo, this.materials.darkSteel, count);
 
     const dummy = new THREE.Object3D();
@@ -279,16 +317,27 @@ export class WastelandWorld {
     const H = CONFIG.ROOM_HEIGHT;
     const T = CONFIG.WALL_THICKNESS;
 
-    // Shared prop geometries
-    const lampHousingGeo = new THREE.BoxGeometry(1.4, 0.14, 0.36);
-    const lampTubeGeo = new THREE.BoxGeometry(1.22, 0.06, 0.18);
-    const plaqueGeo = new THREE.PlaneGeometry(1.15, 0.43);
-    const crateGeo = new THREE.BoxGeometry(0.95, 0.95, 0.95);
-    const smallCrateGeo = new THREE.BoxGeometry(0.68, 0.68, 0.68);
-    const barrelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.98, 12);
-    const pipeGeo = new THREE.CylinderGeometry(0.11, 0.11, H, 8);
-    const rubbleGeo = new THREE.DodecahedronGeometry(0.38, 0);
-    const ceilingPipeGeo = new THREE.CylinderGeometry(0.08, 0.08, S - 0.6, 8);
+    // Shared prop geometries scaled for 24m x 24m x 7m bunker chambers
+    const lampHousingGeo = new THREE.BoxGeometry(3.2, 0.24, 0.72);
+    const lampTubeGeo = new THREE.BoxGeometry(2.85, 0.1, 0.36);
+    const plaqueGeo = new THREE.PlaneGeometry(2.7, 1.0);
+    const innerPillarGeo = new THREE.BoxGeometry(1.25, H, 1.25);
+    const crateGeo = new THREE.BoxGeometry(1.85, 1.85, 1.85);
+    const smallCrateGeo = new THREE.BoxGeometry(1.25, 1.25, 1.25);
+    const barrelGeo = new THREE.CylinderGeometry(0.55, 0.55, 1.45, 12);
+    const pipeGeo = new THREE.CylinderGeometry(0.22, 0.22, H, 8);
+    const rubbleGeo = new THREE.DodecahedronGeometry(0.75, 0);
+    const ceilingPipeGeo = new THREE.CylinderGeometry(0.16, 0.16, S - 1.2, 8);
+
+    // Instanced interior structural columns (4 per room -> 384 columns, single draw call!)
+    const totalInnerCols = CONFIG.GRID_ROWS * CONFIG.GRID_COLS * 4;
+    const innerColInst = new THREE.InstancedMesh(
+      innerPillarGeo,
+      this.materials.darkSteel,
+      totalInnerCols
+    );
+    const dummy = new THREE.Object3D();
+    let colIdx = 0;
 
     for (let r = 0; r < CONFIG.GRID_ROWS; r++) {
       for (let c = 0; c < CONFIG.GRID_COLS; c++) {
@@ -298,41 +347,59 @@ export class WastelandWorld {
         const cx = (c + 0.5) * S;
         const cz = (r + 0.5) * S;
 
+        // 4 quadrant support columns inside each 24m x 24m vault (leaving wide central + lanes)
+        const qOffset = 6.2;
+        const quadPts = [
+          { x: cx - qOffset, z: cz - qOffset },
+          { x: cx + qOffset, z: cz - qOffset },
+          { x: cx - qOffset, z: cz + qOffset },
+          { x: cx + qOffset, z: cz + qOffset },
+        ];
+        for (const qp of quadPts) {
+          dummy.position.set(qp.x, H * 0.5, qp.z);
+          dummy.updateMatrix();
+          innerColInst.setMatrixAt(colIdx++, dummy.matrix);
+          this._addCollider(qp.x, qp.z, 1.32, 1.32);
+        }
+
         // 1. Ceiling fluorescent cage lamp + emissive tube
         const housing = new THREE.Mesh(lampHousingGeo, this.materials.darkSteel);
-        housing.position.set(cx, H - 0.08, cz);
+        housing.position.set(cx, H - 0.14, cz);
         this.root.add(housing);
 
         const tubeMat = new THREE.MeshStandardMaterial({
           color: arch.lightColor,
           emissive: arch.lightColor,
-          emissiveIntensity: cell.archetype === 'BLACKOUT' ? 0.55 : 1.5,
+          emissiveIntensity: cell.archetype === 'BLACKOUT' ? 0.55 : 1.65,
           roughness: 0.4,
         });
         const tube = new THREE.Mesh(lampTubeGeo, tubeMat);
-        tube.position.set(cx, H - 0.16, cz);
+        tube.position.set(cx, H - 0.28, cz);
         this.root.add(tube);
 
         this.roomFixtures.push({
           r,
           c,
           x: cx,
-          y: H - 0.42,
+          y: H - 0.65,
           z: cz,
           arch,
           tubeMat,
           phase: rng() * Math.PI * 2,
         });
 
-        // 2. Overhead rusted conduit pipe across room ceiling
-        const cPipe = new THREE.Mesh(ceilingPipeGeo, this.materials.rustMetal);
-        cPipe.rotation.z = Math.PI / 2;
-        cPipe.position.set(cx, H - 0.24, cz + (rng() > 0.5 ? 2.4 : -2.4));
-        this.root.add(cPipe);
+        // 2. Overhead rusted conduit pipes
+        const cPipeA = new THREE.Mesh(ceilingPipeGeo, this.materials.rustMetal);
+        cPipeA.rotation.z = Math.PI / 2;
+        cPipeA.position.set(cx, H - 0.42, cz - 6.2);
+        const cPipeB = new THREE.Mesh(ceilingPipeGeo, this.materials.rustMetal);
+        cPipeB.rotation.z = Math.PI / 2;
+        cPipeB.position.set(cx, H - 0.42, cz + 6.2);
+        this.root.add(cPipeA, cPipeB);
 
-        // 3. Stenciled room plaque on two solid walls (or offset beside doorway)
+        // 3. Large stenciled room plaque readable across 24m chamber
         const plaqueMat = createRoomPlaqueMaterial(cell.code, cell.archetype);
-        const wallOffset = S * 0.5 - T * 0.5 - 0.025;
+        const wallOffset = S * 0.5 - T * 0.5 - 0.04;
         const plaqueCandidates = [
           { dir: 'N', x: cx, z: cz - wallOffset, ry: 0 },
           { dir: 'S', x: cx, z: cz + wallOffset, ry: Math.PI },
@@ -344,94 +411,92 @@ export class WastelandWorld {
           if (placedPlaques >= 2) break;
           if (!cell.doors[p.dir]) {
             const plaque = new THREE.Mesh(plaqueGeo, plaqueMat);
-            plaque.position.set(p.x, 2.35, p.z);
+            plaque.position.set(p.x, 3.65, p.z);
             plaque.rotation.y = p.ry;
             this.root.add(plaque);
             placedPlaques++;
           }
         }
-        // Fallback if all 4 walls have doors: mount offset to the side of North door
         if (placedPlaques === 0) {
           const plaque = new THREE.Mesh(plaqueGeo, plaqueMat);
-          plaque.position.set(cx - 2.35, 2.35, cz - wallOffset);
+          plaque.position.set(cx - 5.2, 3.65, cz - wallOffset);
           this.root.add(plaque);
         }
 
-        // 4. Corner props (strictly tucked in corners so central doorway lanes stay clear)
+        // 4. Corner wasteland props tucked cleanly in outer corners
         const corners = [
-          { x: cx - 2.75, z: cz - 2.75 },
-          { x: cx + 2.75, z: cz - 2.75 },
-          { x: cx - 2.75, z: cz + 2.75 },
-          { x: cx + 2.75, z: cz + 2.75 },
+          { x: cx - 9.2, z: cz - 9.2 },
+          { x: cx + 9.2, z: cz - 9.2 },
+          { x: cx - 9.2, z: cz + 9.2 },
+          { x: cx + 9.2, z: cz + 9.2 },
         ];
         const cornerA = corners[Math.floor(rng() * corners.length)];
         const cornerB = corners[(corners.indexOf(cornerA) + 2) % 4];
 
         if (cell.archetype === 'STORAGE') {
           const crate1 = new THREE.Mesh(crateGeo, this.materials.crate);
-          crate1.position.set(cornerA.x, 0.475, cornerA.z);
-          crate1.rotation.y = rng() * 0.3;
+          crate1.position.set(cornerA.x, 0.925, cornerA.z);
+          crate1.rotation.y = rng() * 0.25;
           this.root.add(crate1);
-          this._addCollider(cornerA.x, cornerA.z, 1.0, 1.0);
+          this._addCollider(cornerA.x, cornerA.z, 1.95, 1.95);
 
           const crate2 = new THREE.Mesh(smallCrateGeo, this.materials.crate);
-          crate2.position.set(cornerA.x + 0.08, 1.29, cornerA.z - 0.05);
+          crate2.position.set(cornerA.x + 0.14, 2.48, cornerA.z - 0.1);
           crate2.rotation.y = rng() * 0.6;
           this.root.add(crate2);
 
           const barrel = new THREE.Mesh(barrelGeo, this.materials.barrel);
-          barrel.position.set(cornerB.x, 0.49, cornerB.z);
+          barrel.position.set(cornerB.x, 0.725, cornerB.z);
           this.root.add(barrel);
-          this._addCollider(cornerB.x, cornerB.z, 0.72, 0.72);
+          this._addCollider(cornerB.x, cornerB.z, 1.15, 1.15);
         } else if (cell.archetype === 'UTILITY') {
-          // Vertical corner industrial pipes
           for (let i = 0; i < 2; i++) {
             const pMesh = new THREE.Mesh(pipeGeo, this.materials.rustMetal);
-            pMesh.position.set(cornerA.x + i * 0.28, H * 0.5, cornerA.z);
+            pMesh.position.set(cornerA.x + i * 0.55, H * 0.5, cornerA.z);
             this.root.add(pMesh);
           }
-          this._addCollider(cornerA.x + 0.14, cornerA.z, 0.65, 0.45);
+          this._addCollider(cornerA.x + 0.27, cornerA.z, 1.1, 0.75);
 
-          // Metal utility cabinet in opposite corner
           const cab = new THREE.Mesh(
-            new THREE.BoxGeometry(0.85, 1.85, 0.55),
+            new THREE.BoxGeometry(1.7, 3.1, 1.0),
             this.materials.darkSteel
           );
-          cab.position.set(cornerB.x, 0.925, cornerB.z);
+          cab.position.set(cornerB.x, 1.55, cornerB.z);
           this.root.add(cab);
-          this._addCollider(cornerB.x, cornerB.z, 0.9, 0.65);
+          this._addCollider(cornerB.x, cornerB.z, 1.8, 1.1);
         } else if (cell.archetype === 'BUNKER' || cell.archetype === 'BLACKOUT') {
-          // Scattered concrete rubble cluster in one corner
-          for (let i = 0; i < 3; i++) {
+          for (let i = 0; i < 4; i++) {
             const rock = new THREE.Mesh(rubbleGeo, this.materials.rubble);
-            const scale = 0.55 + rng() * 0.65;
-            rock.scale.set(scale * 1.2, scale * 0.7, scale);
+            const scale = 0.65 + rng() * 0.85;
+            rock.scale.set(scale * 1.25, scale * 0.72, scale);
             rock.position.set(
-              cornerA.x + (rng() - 0.5) * 0.85,
-              0.22 * scale,
-              cornerA.z + (rng() - 0.5) * 0.85
+              cornerA.x + (rng() - 0.5) * 1.9,
+              0.42 * scale,
+              cornerA.z + (rng() - 0.5) * 1.9
             );
             rock.rotation.set(rng() * 3, rng() * 3, rng() * 3);
             this.root.add(rock);
           }
-          if (rng() > 0.45) {
+          if (rng() > 0.4) {
             const barrel = new THREE.Mesh(barrelGeo, this.materials.barrel);
-            barrel.position.set(cornerB.x, 0.49, cornerB.z);
+            barrel.position.set(cornerB.x, 0.725, cornerB.z);
             this.root.add(barrel);
-            this._addCollider(cornerB.x, cornerB.z, 0.72, 0.72);
+            this._addCollider(cornerB.x, cornerB.z, 1.15, 1.15);
           }
         } else if (cell.archetype === 'EXIT') {
           this._buildExitAirlock(cx, cz, cell);
         }
       }
     }
+
+    innerColInst.instanceMatrix.needsUpdate = true;
+    this.root.add(innerColInst);
   }
 
   _buildExitAirlock(cx, cz, cell) {
-    // Place heavy surface-exit blast bulkhead on a solid wall inside the EXIT room
     const S = CONFIG.ROOM_SIZE;
     const T = CONFIG.WALL_THICKNESS;
-    const wallDist = S * 0.5 - T * 0.5 - 0.14;
+    const wallDist = S * 0.5 - T * 0.5 - 0.22;
     const options = [
       { dir: 'E', x: cx + wallDist, z: cz, ry: -Math.PI / 2 },
       { dir: 'S', x: cx, z: cz + wallDist, ry: Math.PI },
@@ -445,29 +510,29 @@ export class WastelandWorld {
     exitGroup.rotation.y = spot.ry;
 
     const bulkhead = new THREE.Mesh(
-      new THREE.BoxGeometry(2.7, 3.1, 0.28),
+      new THREE.BoxGeometry(4.4, 4.8, 0.45),
       this.materials.exitDoor
     );
-    bulkhead.position.set(0, 1.55, 0);
+    bulkhead.position.set(0, 2.4, 0);
     exitGroup.add(bulkhead);
 
     const wheel = new THREE.Mesh(
-      new THREE.TorusGeometry(0.42, 0.06, 8, 18),
+      new THREE.TorusGeometry(0.68, 0.1, 8, 20),
       this.materials.darkSteel
     );
-    wheel.position.set(0, 1.48, 0.19);
+    wheel.position.set(0, 2.1, 0.3);
     exitGroup.add(wheel);
 
     const beacon = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.14, 0.14, 0.22, 12),
+      new THREE.CylinderGeometry(0.24, 0.24, 0.36, 12),
       this.materials.ledGreen
     );
-    beacon.position.set(0, 3.28, 0.12);
+    beacon.position.set(0, 5.1, 0.18);
     exitGroup.add(beacon);
     this.exitBeaconMesh = beacon;
 
-    const beaconLight = new THREE.PointLight(0x52f282, 22, 14, 1.6);
-    beaconLight.position.set(0, 3.1, 0.8);
+    const beaconLight = new THREE.PointLight(0x52f282, 75, 36, 1.45);
+    beaconLight.position.set(0, 4.8, 1.4);
     exitGroup.add(beaconLight);
     this.exitBeaconLight = beaconLight;
 
@@ -476,25 +541,28 @@ export class WastelandWorld {
 
   _initLightPool() {
     for (let i = 0; i < CONFIG.ACTIVE_LIGHT_POOL_SIZE; i++) {
-      const light = new THREE.PointLight(0xdca468, 0, 15, 1.7);
+      const light = new THREE.PointLight(0xdca468, 0, 38, 1.5);
       light.position.set(0, -100, 0);
       this.root.add(light);
       this.lightPool.push(light);
     }
   }
 
+  _circleHitsBox(x, z, radius, b) {
+    const closestX = Math.max(b.minX, Math.min(x, b.maxX));
+    const closestZ = Math.max(b.minZ, Math.min(z, b.maxZ));
+    const dx = x - closestX;
+    const dz = z - closestZ;
+    return dx * dx + dz * dz < radius * radius;
+  }
+
   /**
-   * Checks if a circle at (x, z) with radius `radius` collides with any solid wall,
-   * prop, or currently closed blast door.
+   * Checks if a circle at (x, z) collides with any solid wall, prop, or closed blast door.
+   * Passing current (curX, curZ) prevents trapping the player if they manually close a door while inside it.
    */
-  collidesCircle(x, z, radius) {
+  collidesCircle(x, z, radius, curX = x, curZ = z) {
     for (let i = 0; i < this.staticColliders.length; i++) {
-      const b = this.staticColliders[i];
-      const closestX = Math.max(b.minX, Math.min(x, b.maxX));
-      const closestZ = Math.max(b.minZ, Math.min(z, b.maxZ));
-      const dx = x - closestX;
-      const dz = z - closestZ;
-      if (dx * dx + dz * dz < radius * radius) {
+      if (this._circleHitsBox(x, z, radius, this.staticColliders[i])) {
         return true;
       }
     }
@@ -502,12 +570,11 @@ export class WastelandWorld {
     for (let i = 0; i < this.doors.length; i++) {
       const d = this.doors[i];
       if (d.openAmount >= 0.72) continue;
-      const b = d.collider;
-      const closestX = Math.max(b.minX, Math.min(x, b.maxX));
-      const closestZ = Math.max(b.minZ, Math.min(z, b.maxZ));
-      const dx = x - closestX;
-      const dz = z - closestZ;
-      if (dx * dx + dz * dz < radius * radius) {
+      if (this._circleHitsBox(x, z, radius, d.collider)) {
+        // Allow stepping out if already overlapping the doorway
+        if (this._circleHitsBox(curX, curZ, radius, d.collider)) {
+          continue;
+        }
         return true;
       }
     }
@@ -515,9 +582,9 @@ export class WastelandWorld {
   }
 
   /**
-   * Finds the nearest blast door within interaction range of the player.
+   * Finds the nearest blast door within keycard swipe range.
    */
-  getNearestDoor(px, pz, maxDist = 3.1) {
+  getNearestDoor(px, pz, maxDist = CONFIG.DOOR_INTERACT_DIST) {
     let best = null;
     let bestDist = maxDist;
     for (const d of this.doors) {
@@ -530,32 +597,41 @@ export class WastelandWorld {
     return best;
   }
 
-  toggleDoor(door) {
-    if (!door) return;
-    door.manualOpen = !door.manualOpen;
-    door.targetOpen = door.manualOpen ? 1 : 0;
-    door.closeTimer = door.manualOpen ? CONFIG.DOOR_AUTO_CLOSE_DELAY * 2.5 : 0;
+  /**
+   * Keycard swipe rule:
+   * - Only ONE door in the entire 8x12 complex can be open at a time.
+   * - Swiping a closed door immediately closes any previously open door and opens this one.
+   * - Swiping the currently open door closes it.
+   */
+  swipeDoor(door) {
+    if (!door) return null;
+
+    if (this.activeDoor === door && door.targetOpen === 1) {
+      door.targetOpen = 0;
+      this.activeDoor = null;
+      return { opened: false, closedOther: false, door };
+    }
+
+    let closedOther = false;
+    if (this.activeDoor && this.activeDoor !== door) {
+      this.activeDoor.targetOpen = 0;
+      closedOther = true;
+    }
+
+    door.targetOpen = 1;
+    this.activeDoor = door;
+    return { opened: true, closedOther, door };
   }
 
   /**
-   * Updates animated blast doors and dynamic pooled bunker lighting.
+   * Updates animated blast doors (keycard-controlled only) and dynamic pooled bunker lighting.
    */
   update(dt, elapsed, playerPos, playerRoom) {
-    // 1. Update blast doors (proximity auto-open + smooth sliding leaves)
     for (const d of this.doors) {
-      const dist = Math.hypot(d.cx - playerPos.x, d.cz - playerPos.z);
-      if (dist < CONFIG.DOOR_AUTO_OPEN_DIST) {
-        d.targetOpen = 1;
-        d.closeTimer = CONFIG.DOOR_AUTO_CLOSE_DELAY;
-      } else if (!d.manualOpen && d.targetOpen > 0) {
-        d.closeTimer -= dt;
-        if (d.closeTimer <= 0) {
-          d.targetOpen = 0;
-        }
-      }
-
       if (Math.abs(d.openAmount - d.targetOpen) > 0.001) {
-        const step = CONFIG.DOOR_SLIDE_SPEED * dt;
+        const speed =
+          d.targetOpen > d.openAmount ? CONFIG.DOOR_OPEN_SPEED : CONFIG.DOOR_CLOSE_SPEED;
+        const step = speed * dt;
         if (d.openAmount < d.targetOpen) {
           d.openAmount = Math.min(d.targetOpen, d.openAmount + step);
         } else {
@@ -571,14 +647,20 @@ export class WastelandWorld {
           d.leafL.position.z = d.cz - halfDoor - offset;
           d.leafR.position.z = d.cz + halfDoor + offset;
         }
+      }
 
-        const mat = d.openAmount > 0.65 ? this.materials.ledGreen : this.materials.ledAmber;
-        d.ledA.material = mat;
-        d.ledB.material = mat;
+      const isActive = this.activeDoor === d && d.targetOpen === 1;
+      const ledMat = isActive
+        ? this.materials.ledGreen
+        : d.openAmount > 0.05
+          ? this.materials.ledAmber
+          : this.materials.ledRed;
+      for (let i = 0; i < d.leds.length; i++) {
+        d.leds[i].material = ledMat;
       }
     }
 
-    // 2. Assign pooled PointLights to current room + nearest rooms
+    // Assign pooled PointLights to current room + nearest rooms
     const ranked = this.roomFixtures
       .filter(
         (f) =>
@@ -605,13 +687,12 @@ export class WastelandWorld {
       light.position.set(f.x, f.y, f.z);
       light.intensity = f.arch.lightIntensity * flickerWave;
       f.tubeMat.emissiveIntensity =
-        (f.arch.id === 'BLACKOUT' ? 0.5 : 1.45) * flickerWave;
+        (f.arch.id === 'BLACKOUT' ? 0.55 : 1.65) * flickerWave;
     }
 
-    // 3. Pulse EXIT airlock beacon
     if (this.exitBeaconLight) {
       const pulse = 0.6 + 0.4 * Math.sin(elapsed * 4.2);
-      this.exitBeaconLight.intensity = 16 + pulse * 14;
+      this.exitBeaconLight.intensity = 55 + pulse * 35;
     }
   }
 

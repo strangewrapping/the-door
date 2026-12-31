@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { CONFIG } from './config.js';
 
 /**
- * First-person 3D handheld tactical map rendered in a dedicated viewmodel scene
- * so it never clips through concrete walls or blast doors.
+ * First-person 3D viewmodel overlay scene containing:
+ *  - Left hand: weathered 8x12 tactical blueprint map on a rusted clipboard
+ *  - Right hand: wasteland RFID access keycard (single-door swipe item)
  */
 export class HandheldMap {
   constructor() {
@@ -11,7 +12,7 @@ export class HandheldMap {
     this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.05, 10);
     this.camera.position.set(0, 0, 0);
 
-    // Warm bunker rim-lighting specifically for the held clipboard & hand
+    // Warm rim lighting specifically for held items
     const ambient = new THREE.AmbientLight(0xd9c3a3, 1.35);
     this.scene.add(ambient);
     const keyLight = new THREE.DirectionalLight(0xffe0b2, 1.15);
@@ -28,8 +29,16 @@ export class HandheldMap {
     this.mapTexture.colorSpace = THREE.SRGBColorSpace;
     this.mapTexture.anisotropy = 4;
 
+    // Left-hand map root
     this.root = new THREE.Group();
     this.scene.add(this.root);
+
+    // Right-hand keycard root
+    this.cardRoot = new THREE.Group();
+    this.scene.add(this.cardRoot);
+    this.cardLedMat = null;
+    this.swipeAnim = 0; // > 0 while playing swipe animation
+    this.swipeFlashTimer = 0;
 
     this.isRaised = false;
     this.revealAll = false;
@@ -38,11 +47,11 @@ export class HandheldMap {
     this.swayX = 0;
     this.swayY = 0;
 
-    this._buildViewmodel();
+    this._buildMapViewmodel();
+    this._buildKeycardViewmodel();
   }
 
-  _buildViewmodel() {
-    // Rusted clipboard backing plate
+  _buildMapViewmodel() {
     const boardGeo = new THREE.BoxGeometry(0.42, 0.325, 0.012);
     const boardMat = new THREE.MeshStandardMaterial({
       color: 0x3b2f26,
@@ -52,7 +61,6 @@ export class HandheldMap {
     const board = new THREE.Mesh(boardGeo, boardMat);
     this.root.add(board);
 
-    // Metal clip at top center
     const clipMat = new THREE.MeshStandardMaterial({
       color: 0x6f685f,
       roughness: 0.48,
@@ -67,7 +75,6 @@ export class HandheldMap {
     clipBar.position.set(0, 0.165, 0.016);
     this.root.add(clipBar);
 
-    // Paper sheet with dynamic 8x12 map texture
     const paperGeo = new THREE.PlaneGeometry(0.39, 0.292);
     const paperMat = new THREE.MeshStandardMaterial({
       map: this.mapTexture,
@@ -78,7 +85,6 @@ export class HandheldMap {
     paper.position.set(0, -0.004, 0.0072);
     this.root.add(paper);
 
-    // Gloved wasteland hand & forearm gripping the left/bottom edge
     const gloveMat = new THREE.MeshStandardMaterial({
       color: 0x3a322b,
       roughness: 0.94,
@@ -90,23 +96,136 @@ export class HandheldMap {
       metalness: 0.02,
     });
 
-    // Left thumb resting on edge of clipboard
     const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.015, 0.042, 6, 10), gloveMat);
     thumb.position.set(-0.2, -0.03, 0.018);
     thumb.rotation.set(0.2, 0.1, -0.45);
     this.root.add(thumb);
 
-    // Palm / side of left hand
     const palm = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.095, 0.048), gloveMat);
     palm.position.set(-0.228, -0.075, -0.005);
     palm.rotation.set(0.15, 0.1, 0.18);
     this.root.add(palm);
 
-    // Left forearm extending down-left
     const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.045, 0.34, 10), sleeveMat);
     forearm.position.set(-0.285, -0.25, -0.045);
     forearm.rotation.set(0.32, 0.1, -0.35);
     this.root.add(forearm);
+  }
+
+  _buildKeycardViewmodel() {
+    // Procedural weathered access keycard texture
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 160;
+    const ctx = c.getContext('2d');
+
+    ctx.fillStyle = '#c89438';
+    ctx.fillRect(0, 0, 256, 160);
+    ctx.fillStyle = '#241e18';
+    ctx.fillRect(0, 0, 256, 36);
+    ctx.fillRect(0, 126, 256, 34);
+
+    // Hazard stripe accent
+    ctx.fillStyle = '#e6ad42';
+    for (let x = -20; x < 276; x += 24) {
+      ctx.beginPath();
+      ctx.moveTo(x, 126);
+      ctx.lineTo(x + 12, 126);
+      ctx.lineTo(x, 160);
+      ctx.lineTo(x - 12, 160);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Gold RFID chip
+    ctx.fillStyle = '#e6cb7a';
+    ctx.fillRect(22, 54, 42, 32);
+    ctx.strokeStyle = '#6b5320';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(22, 54, 42, 32);
+
+    ctx.fillStyle = '#f2e0be';
+    ctx.font = 'bold 16px Consolas, monospace';
+    ctx.fillText('SECTOR 8x12 PASS', 14, 23);
+
+    ctx.fillStyle = '#1f1812';
+    ctx.font = 'bold 18px Consolas, monospace';
+    ctx.fillText('KEYCARD // 01', 78, 68);
+    ctx.font = 'bold 13px Consolas, monospace';
+    ctx.fillText('SINGLE-DOOR LINK', 78, 92);
+
+    const cardTex = new THREE.CanvasTexture(c);
+    cardTex.colorSpace = THREE.SRGBColorSpace;
+
+    const cardMat = new THREE.MeshStandardMaterial({
+      map: cardTex,
+      roughness: 0.45,
+      metalness: 0.3,
+    });
+    const cardEdgeMat = new THREE.MeshStandardMaterial({
+      color: 0x26201a,
+      roughness: 0.6,
+      metalness: 0.5,
+    });
+
+    const cardMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.115, 0.072, 0.004),
+      [cardEdgeMat, cardEdgeMat, cardEdgeMat, cardEdgeMat, cardMat, cardMat]
+    );
+    this.cardRoot.add(cardMesh);
+
+    // Status LED strip on top edge of keycard
+    this.cardLedMat = new THREE.MeshStandardMaterial({
+      color: 0xffa840,
+      emissive: 0xff8c24,
+      emissiveIntensity: 1.5,
+      roughness: 0.3,
+    });
+    const led = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.007, 0.006), this.cardLedMat);
+    led.position.set(0.034, 0.026, 0.002);
+    this.cardRoot.add(led);
+
+    // Gloved right hand & forearm holding the keycard
+    const gloveMat = new THREE.MeshStandardMaterial({
+      color: 0x3a322b,
+      roughness: 0.94,
+      metalness: 0.05,
+    });
+    const sleeveMat = new THREE.MeshStandardMaterial({
+      color: 0x4b4338,
+      roughness: 0.96,
+      metalness: 0.02,
+    });
+
+    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.013, 0.036, 6, 10), gloveMat);
+    thumb.position.set(0.042, -0.026, 0.014);
+    thumb.rotation.set(0.2, -0.1, 0.48);
+    this.cardRoot.add(thumb);
+
+    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.084, 0.044), gloveMat);
+    palm.position.set(0.072, -0.064, -0.008);
+    palm.rotation.set(0.15, -0.12, -0.2);
+    this.cardRoot.add(palm);
+
+    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.042, 0.32, 10), sleeveMat);
+    forearm.position.set(0.135, -0.23, -0.05);
+    forearm.rotation.set(0.32, -0.12, 0.34);
+    this.cardRoot.add(forearm);
+  }
+
+  triggerKeycardSwipe(opened = true) {
+    this.swipeAnim = 1.0;
+    this.swipeFlashTimer = 0.55;
+    if (this.cardLedMat) {
+      if (opened) {
+        this.cardLedMat.color.setHex(0x62f28e);
+        this.cardLedMat.emissive.setHex(0x3ad96c);
+      } else {
+        this.cardLedMat.color.setHex(0xef5b40);
+        this.cardLedMat.emissive.setHex(0xd4381e);
+      }
+      this.cardLedMat.emissiveIntensity = 3.0;
+    }
   }
 
   toggleRaise() {
@@ -135,12 +254,11 @@ export class HandheldMap {
   /**
    * Redraws the 8x12 wasteland tactical map onto the handheld clipboard canvas.
    */
-  redraw(layout, playerR, playerC, playerYaw) {
+  redraw(layout, playerR, playerC, playerYaw, activeDoor = null) {
     const ctx = this.ctx;
     const W = this.canvas.width;
     const H = this.canvas.height;
 
-    // 1. Aged parchment / bunker paper background
     const bg = ctx.createLinearGradient(0, 0, W, H);
     bg.addColorStop(0, '#cfc1a4');
     bg.addColorStop(0.5, '#c2b291');
@@ -148,7 +266,6 @@ export class HandheldMap {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
 
-    // Subtle paper creases & coffee/oil stains
     ctx.strokeStyle = 'rgba(72, 54, 34, 0.14)';
     ctx.lineWidth = 3;
     ctx.beginPath();
@@ -167,12 +284,10 @@ export class HandheldMap {
     ctx.arc(840, 140, 95, 0, Math.PI * 2);
     ctx.fill();
 
-    // Outer technical border
     ctx.strokeStyle = '#33291f';
     ctx.lineWidth = 4;
     ctx.strokeRect(20, 20, W - 40, H - 40);
 
-    // Header strip
     ctx.fillStyle = '#2b2219';
     ctx.font = 'bold 28px Consolas, monospace';
     ctx.textAlign = 'left';
@@ -196,7 +311,6 @@ export class HandheldMap {
     ctx.lineTo(W - 36, 82);
     ctx.stroke();
 
-    // 2. Compute 8x12 grid layout bounds
     const padLeft = 82;
     const padTop = 122;
     const gridW = W - padLeft - 48;
@@ -207,7 +321,6 @@ export class HandheldMap {
     const originX = padLeft + (gridW - totalW) * 0.5;
     const originY = padTop + (gridH - totalH) * 0.5;
 
-    // Column labels 01..12
     ctx.fillStyle = '#3c3024';
     ctx.font = 'bold 18px Consolas, monospace';
     ctx.textAlign = 'center';
@@ -216,14 +329,12 @@ export class HandheldMap {
       ctx.fillText(String(c + 1).padStart(2, '0'), cx, originY - 16);
     }
 
-    // Row labels A..H
     ctx.textAlign = 'right';
     for (let r = 0; r < CONFIG.GRID_ROWS; r++) {
       const cy = originY + (r + 0.5) * cellSize;
       ctx.fillText(String.fromCharCode(65 + r), originX - 16, cy);
     }
 
-    // 3. Draw all 96 cells
     for (let r = 0; r < CONFIG.GRID_ROWS; r++) {
       for (let c = 0; c < CONFIG.GRID_COLS; c++) {
         const cell = layout.cells[r][c];
@@ -231,12 +342,9 @@ export class HandheldMap {
         const y = originY + r * cellSize;
         const known = this.revealAll || cell.visited;
 
-        // Cell fill
         if (!known) {
           ctx.fillStyle = 'rgba(78, 67, 52, 0.22)';
           ctx.fillRect(x + 2, y + 2, cellSize - 4, cellSize - 4);
-
-          // Faint dashed grid outline for unexplored rooms
           ctx.strokeStyle = 'rgba(78, 67, 52, 0.35)';
           ctx.lineWidth = 1.5;
           ctx.strokeRect(x + 2, y + 2, cellSize - 4, cellSize - 4);
@@ -256,14 +364,12 @@ export class HandheldMap {
         }
         ctx.fillRect(x + 2, y + 2, cellSize - 4, cellSize - 4);
 
-        // Walls & doorways
         const wallColor = '#251d15';
         const doorGap = cellSize * 0.34;
         const seg = (cellSize - doorGap) * 0.5;
         ctx.strokeStyle = wallColor;
         ctx.lineWidth = 3.5;
 
-        // North wall
         ctx.beginPath();
         if (cell.doors.N) {
           ctx.moveTo(x, y);
@@ -274,7 +380,6 @@ export class HandheldMap {
           ctx.moveTo(x, y);
           ctx.lineTo(x + cellSize, y);
         }
-        // South wall
         if (cell.doors.S) {
           ctx.moveTo(x, y + cellSize);
           ctx.lineTo(x + seg, y + cellSize);
@@ -284,7 +389,6 @@ export class HandheldMap {
           ctx.moveTo(x, y + cellSize);
           ctx.lineTo(x + cellSize, y + cellSize);
         }
-        // West wall
         if (cell.doors.W) {
           ctx.moveTo(x, y);
           ctx.lineTo(x, y + seg);
@@ -294,7 +398,6 @@ export class HandheldMap {
           ctx.moveTo(x, y);
           ctx.lineTo(x, y + cellSize);
         }
-        // East wall
         if (cell.doors.E) {
           ctx.moveTo(x + cellSize, y);
           ctx.lineTo(x + cellSize, y + seg);
@@ -306,7 +409,6 @@ export class HandheldMap {
         }
         ctx.stroke();
 
-        // Special room tags
         if (cell.archetype === 'ENTRY') {
           ctx.fillStyle = '#332619';
           ctx.font = 'bold 14px Consolas, monospace';
@@ -321,7 +423,19 @@ export class HandheldMap {
       }
     }
 
-    // Always draw faint EXIT beacon hint if full reveal is off (optional tactical marker)
+    // Highlight the single currently open blast door in bright green on the map
+    if (activeDoor) {
+      const dx = originX + (activeDoor.cx / CONFIG.ROOM_SIZE) * cellSize;
+      const dy = originY + (activeDoor.cz / CONFIG.ROOM_SIZE) * cellSize;
+      ctx.fillStyle = '#1ab54c';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(dx, dy, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
     if (!this.revealAll) {
       const ex = originX + (layout.exit.c + 0.5) * cellSize;
       const ey = originY + (layout.exit.r + 0.5) * cellSize;
@@ -336,12 +450,10 @@ export class HandheldMap {
       ctx.fillText('EXIT', ex, ey + 1);
     }
 
-    // 4. Draw player directional arrow in current cell
     const px = originX + (playerC + 0.5) * cellSize;
     const py = originY + (playerR + 0.5) * cellSize;
     ctx.save();
     ctx.translate(px, py);
-    // In Three.js, yaw=0 faces -Z (North = up on map), yaw>0 turns left (-X = West)
     ctx.rotate(-playerYaw);
     ctx.fillStyle = '#b62417';
     ctx.strokeStyle = '#fff5e4';
@@ -356,13 +468,12 @@ export class HandheldMap {
     ctx.stroke();
     ctx.restore();
 
-    // 5. Footer legend
     ctx.fillStyle = '#33281d';
     ctx.font = 'bold 16px Consolas, monospace';
     ctx.textAlign = 'left';
-    ctx.fillText('▲ 当前位置/朝向   |   IN 入口   |   EXIT 地表出口气闸', 42, H - 46);
+    ctx.fillText('▲ 当前位置   |   ● 当前刷卡开启的唯一防爆门   |   EXIT 地表出口', 42, H - 46);
     ctx.textAlign = 'right';
-    ctx.fillText('[M / 右键] 举起/放下   [G] 全图/迷雾', W - 42, H - 46);
+    ctx.fillText('[M / 右键] 举起地图   [G] 全图/迷雾', W - 42, H - 46);
 
     this.mapTexture.needsUpdate = true;
   }
@@ -371,19 +482,17 @@ export class HandheldMap {
     const target = this.isRaised ? 1 : 0;
     this.raiseProgress += (target - this.raiseProgress) * Math.min(1, dt * 10);
 
-    // Smooth sway decay
     this.swayX += (0 - this.swayX) * Math.min(1, dt * 8);
     this.swayY += (0 - this.swayY) * Math.min(1, dt * 8);
 
-    // Walking hand bob
     if (moveSpeedRatio > 0.05) {
-      this.bobTime += dt * (6.5 + moveSpeedRatio * 3.5);
+      this.bobTime += dt * (6.5 + moveSpeedRatio * 4.2);
     }
-    const bobAmp = moveSpeedRatio * (this.isRaised ? 0.004 : 0.011);
+    const bobAmp = moveSpeedRatio * (this.isRaised ? 0.004 : 0.012);
     const bobX = Math.cos(this.bobTime * 0.5) * bobAmp;
     const bobY = Math.abs(Math.sin(this.bobTime)) * bobAmp;
 
-    // Interpolate between lower-left carry pose and raised reading pose
+    // 1. Left-hand map animation
     const p = this.raiseProgress;
     const posX = THREE.MathUtils.lerp(-0.27, 0.0, p) + bobX + this.swayX;
     const posY = THREE.MathUtils.lerp(-0.21, -0.025, p) - bobY + this.swayY;
@@ -395,5 +504,30 @@ export class HandheldMap {
 
     this.root.position.set(posX, posY, posZ);
     this.root.rotation.set(rotX, rotY, rotZ);
+
+    // 2. Right-hand keycard animation (dips slightly when map is raised, thrusts forward on swipe)
+    if (this.swipeAnim > 0) {
+      this.swipeAnim = Math.max(0, this.swipeAnim - dt * 3.4);
+    }
+    if (this.swipeFlashTimer > 0) {
+      this.swipeFlashTimer -= dt;
+      if (this.swipeFlashTimer <= 0 && this.cardLedMat) {
+        this.cardLedMat.color.setHex(0xffa840);
+        this.cardLedMat.emissive.setHex(0xff8c24);
+        this.cardLedMat.emissiveIntensity = 1.5;
+      }
+    }
+
+    const swipePulse = Math.sin(this.swipeAnim * Math.PI);
+    const cX = THREE.MathUtils.lerp(0.24, 0.34, p) - swipePulse * 0.13 - bobX + this.swayX;
+    const cY = THREE.MathUtils.lerp(-0.185, -0.28, p) + swipePulse * 0.095 - bobY + this.swayY;
+    const cZ = -0.44 - swipePulse * 0.16;
+
+    this.cardRoot.position.set(cX, cY, cZ);
+    this.cardRoot.rotation.set(
+      -0.25 + swipePulse * 0.35,
+      -0.38 + swipePulse * 0.28,
+      0.12 - swipePulse * 0.32
+    );
   }
 }

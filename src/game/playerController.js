@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { CONFIG } from './config.js';
 
 /**
- * First-person controller with Pointer Lock, WASD + Shift movement,
- * head-bob, flashlight, and smooth circle-vs-AABB collision sliding.
+ * First-person controller with Pointer Lock, WASD + Shift sprint with FOV kick,
+ * configurable mouse sensitivity, flashlight, and smooth circle-vs-AABB collision.
  */
 export class PlayerController {
   constructor(camera, domElement, callbacks = {}) {
@@ -15,17 +15,22 @@ export class PlayerController {
     this.yaw = 0;
     this.pitch = 0;
 
+    this.sensitivityMult = CONFIG.DEFAULT_SENSITIVITY_MULT;
+    this.baseFov = CONFIG.DEFAULT_FOV;
+    this.currentFov = CONFIG.DEFAULT_FOV;
+
     this.keys = new Set();
     this.isLocked = false;
+    this.isSprinting = false;
     this.headBobTimer = 0;
     this.moveSpeedRatio = 0;
 
-    // Personal wasteland flashlight attached to camera
+    // Longer-range wasteland flashlight scaled for 24m x 24m rooms
     this.flashlightOn = true;
-    this.flashlight = new THREE.SpotLight(0xffe7c2, 16, 17, Math.PI / 4.2, 0.52, 1.5);
-    this.flashlight.position.set(0.16, -0.08, 0);
+    this.flashlight = new THREE.SpotLight(0xffe7c2, 42, 38, Math.PI / 4.0, 0.5, 1.35);
+    this.flashlight.position.set(0.18, -0.08, 0);
     this.flashlightTarget = new THREE.Object3D();
-    this.flashlightTarget.position.set(0, -0.05, -5);
+    this.flashlightTarget.position.set(0, -0.05, -8);
     this.camera.add(this.flashlight);
     this.camera.add(this.flashlightTarget);
     this.flashlight.target = this.flashlightTarget;
@@ -33,11 +38,25 @@ export class PlayerController {
     this._bindEvents();
   }
 
+  setSensitivityMultiplier(mult) {
+    this.sensitivityMult = THREE.MathUtils.clamp(Number(mult) || 1.0, 0.2, 3.0);
+  }
+
+  setBaseFov(fov) {
+    this.baseFov = THREE.MathUtils.clamp(Number(fov) || CONFIG.DEFAULT_FOV, 60, 100);
+    if (!this.isSprinting) {
+      this.currentFov = this.baseFov;
+      this.camera.fov = this.currentFov;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
   _bindEvents() {
     document.addEventListener('pointerlockchange', () => {
       this.isLocked = document.pointerLockElement === this.domElement;
       if (!this.isLocked) {
         this.keys.clear();
+        this.isSprinting = false;
       }
       if (this.callbacks.onLockChange) {
         this.callbacks.onLockChange(this.isLocked);
@@ -46,8 +65,9 @@ export class PlayerController {
 
     window.addEventListener('mousemove', (e) => {
       if (!this.isLocked) return;
-      this.yaw -= e.movementX * CONFIG.MOUSE_SENSITIVITY;
-      this.pitch -= e.movementY * CONFIG.MOUSE_SENSITIVITY;
+      const sens = CONFIG.BASE_MOUSE_SENSITIVITY * this.sensitivityMult;
+      this.yaw -= e.movementX * sens;
+      this.pitch -= e.movementY * sens;
       this.pitch = THREE.MathUtils.clamp(this.pitch, -Math.PI * 0.45, Math.PI * 0.45);
       if (this.callbacks.onMouseMove) {
         this.callbacks.onMouseMove(e.movementX, e.movementY);
@@ -79,7 +99,10 @@ export class PlayerController {
 
     window.addEventListener('mousedown', (e) => {
       if (!this.isLocked) return;
-      if (e.button === 2) {
+      if (e.button === 0) {
+        // Left click swipes keycard on nearby door
+        if (this.callbacks.onInteract) this.callbacks.onInteract();
+      } else if (e.button === 2) {
         e.preventDefault();
         if (this.callbacks.onToggleMap) this.callbacks.onToggleMap();
       }
@@ -126,6 +149,8 @@ export class PlayerController {
   update(dt, world) {
     if (!this.isLocked) {
       this.moveSpeedRatio = 0;
+      this.isSprinting = false;
+      this._updateFov(dt);
       this._syncCamera(0);
       return;
     }
@@ -138,8 +163,9 @@ export class PlayerController {
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) strafe -= 1;
 
     const moving = forward !== 0 || strafe !== 0;
-    const sprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    const speed = sprinting ? CONFIG.SPRINT_SPEED : CONFIG.WALK_SPEED;
+    const shiftHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    this.isSprinting = moving && shiftHeld;
+    const speed = this.isSprinting ? CONFIG.SPRINT_SPEED : CONFIG.WALK_SPEED;
 
     if (moving) {
       const len = Math.hypot(forward, strafe);
@@ -149,32 +175,42 @@ export class PlayerController {
       const sinY = Math.sin(this.yaw);
       const cosY = Math.cos(this.yaw);
 
-      // Forward direction is (-sinY, -cosY), right direction is (cosY, -sinY)
       const dx = (-sinY * forward + cosY * strafe) * speed * dt;
       const dz = (-cosY * forward - sinY * strafe) * speed * dt;
 
       this._moveWithCollision(dx, dz, world);
-      this.moveSpeedRatio = sprinting ? 1.0 : 0.65;
-      this.headBobTimer += dt * (sprinting ? 12.5 : 8.5);
+      this.moveSpeedRatio = this.isSprinting ? 1.15 : 0.65;
+      this.headBobTimer += dt * (this.isSprinting ? 14.0 : 8.5);
     } else {
       this.moveSpeedRatio = 0;
     }
 
-    const bobOffset = moving ? Math.sin(this.headBobTimer) * 0.042 : 0;
+    this._updateFov(dt);
+    const bobOffset = moving ? Math.sin(this.headBobTimer) * (this.isSprinting ? 0.062 : 0.04) : 0;
     this._syncCamera(bobOffset);
+  }
+
+  _updateFov(dt) {
+    const targetFov = this.isSprinting
+      ? this.baseFov + CONFIG.SPRINT_FOV_BOOST
+      : this.baseFov;
+    if (Math.abs(this.currentFov - targetFov) > 0.05) {
+      this.currentFov += (targetFov - this.currentFov) * Math.min(1, dt * 10);
+      this.camera.fov = this.currentFov;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   _moveWithCollision(dx, dz, world) {
     const r = CONFIG.PLAYER_RADIUS;
 
-    // Separate-axis resolution for smooth sliding along concrete walls
     const nextX = this.position.x + dx;
-    if (!world.collidesCircle(nextX, this.position.z, r)) {
+    if (!world.collidesCircle(nextX, this.position.z, r, this.position.x, this.position.z)) {
       this.position.x = nextX;
     }
 
     const nextZ = this.position.z + dz;
-    if (!world.collidesCircle(this.position.x, nextZ, r)) {
+    if (!world.collidesCircle(this.position.x, nextZ, r, this.position.x, this.position.z)) {
       this.position.z = nextZ;
     }
   }

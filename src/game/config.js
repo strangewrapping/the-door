@@ -3,26 +3,29 @@ export const CONFIG = {
   GRID_ROWS: 8,
   GRID_COLS: 12,
 
-  // Dimensions of each enclosed room cell (meters)
-  ROOM_SIZE: 8.0,
-  ROOM_HEIGHT: 4.2,
-  WALL_THICKNESS: 0.42,
+  // Dimensions of each enclosed room cell (tripled from 8m -> 24m)
+  ROOM_SIZE: 24.0,
+  ROOM_HEIGHT: 7.0,
+  WALL_THICKNESS: 0.72,
 
-  // Blast door opening dimensions
-  DOOR_WIDTH: 2.3,
-  DOOR_HEIGHT: 2.85,
-  DOOR_AUTO_OPEN_DIST: 2.45,
-  DOOR_AUTO_CLOSE_DELAY: 3.0,
-  DOOR_SLIDE_SPEED: 3.2,
+  // Blast door opening dimensions (scaled for 24m x 24m bunker chambers)
+  DOOR_WIDTH: 3.4,
+  DOOR_HEIGHT: 3.8,
+  DOOR_INTERACT_DIST: 4.4,
+  DOOR_OPEN_SPEED: 3.0,
+  DOOR_CLOSE_SPEED: 5.2,
 
-  // Player controller parameters
-  PLAYER_EYE_HEIGHT: 1.68,
-  PLAYER_RADIUS: 0.42,
-  WALK_SPEED: 4.2,
-  SPRINT_SPEED: 6.8,
-  MOUSE_SENSITIVITY: 0.0021,
+  // Player controller parameters (tuned for 24m chambers)
+  PLAYER_EYE_HEIGHT: 1.72,
+  PLAYER_RADIUS: 0.48,
+  WALK_SPEED: 6.2,
+  SPRINT_SPEED: 11.8,
+  BASE_MOUSE_SENSITIVITY: 0.0021,
+  DEFAULT_SENSITIVITY_MULT: 1.0,
+  DEFAULT_FOV: 75,
+  SPRINT_FOV_BOOST: 7,
 
-  // Layout connectivity: extra loop ratio after spanning tree (0.0 = pure tree maze, 0.22 = realistic bunker grid)
+  // Layout connectivity: extra loop ratio after spanning tree
   EXTRA_DOOR_RATIO: 0.24,
 
   // Active point lights pooled around player
@@ -42,44 +45,44 @@ export const ROOM_ARCHETYPES = {
   ENTRY: {
     id: 'ENTRY',
     label: '入口气闸 // ENTRY',
-    lightColor: 0xe6a85c,
-    lightIntensity: 18,
+    lightColor: 0xe8ad62,
+    lightIntensity: 68,
     flicker: 0.04,
   },
   EXIT: {
     id: 'EXIT',
     label: '地表出口 // SURFACE EXIT',
-    lightColor: 0x62d982,
-    lightIntensity: 24,
+    lightColor: 0x62e388,
+    lightIntensity: 84,
     flicker: 0.08,
   },
   BUNKER: {
     id: 'BUNKER',
     label: '标准隔离舱 // BUNKER CELL',
     lightColor: 0xdca468,
-    lightIntensity: 14,
+    lightIntensity: 56,
     flicker: 0.14,
   },
   STORAGE: {
     id: 'STORAGE',
     label: '废弃物资舱 // RUINED STORAGE',
     lightColor: 0xcf8f4e,
-    lightIntensity: 13,
+    lightIntensity: 52,
     flicker: 0.18,
   },
   UTILITY: {
     id: 'UTILITY',
     label: '管线检修舱 // UTILITY CHAMBER',
     lightColor: 0xc87444,
-    lightIntensity: 12,
-    flicker: 0.26,
+    lightIntensity: 48,
+    flicker: 0.25,
   },
   BLACKOUT: {
     id: 'BLACKOUT',
     label: '失电废墟舱 // LOW-POWER CELL',
     lightColor: 0x994a30,
-    lightIntensity: 6.5,
-    flicker: 0.42,
+    lightIntensity: 24,
+    flicker: 0.4,
   },
 };
 

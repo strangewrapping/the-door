@@ -14,8 +14,10 @@ const hudRoomCode = document.getElementById('hud-room-code');
 const hudRoomType = document.getElementById('hud-room-type');
 const hudVisited = document.getElementById('hud-visited');
 const hudSeed = document.getElementById('hud-seed');
+const hudActiveDoor = document.getElementById('hud-active-door');
 const hudMapMode = document.getElementById('hud-map-mode');
 const interactPrompt = document.getElementById('interact-prompt');
+const sprintBadge = document.getElementById('sprint-badge');
 const overlay = document.getElementById('overlay');
 const overlayStatus = document.getElementById('overlay-status');
 const btnStart = document.getElementById('btn-start');
@@ -24,47 +26,58 @@ const exitBanner = document.getElementById('exit-banner');
 const btnContinue = document.getElementById('btn-continue');
 const btnNewLayout = document.getElementById('btn-new-layout');
 
-// Renderer (autoClear=false so we can render the handheld map viewmodel cleanly on top)
+// Settings DOM
+const inputSens = document.getElementById('input-sens');
+const valSens = document.getElementById('val-sens');
+const inputFov = document.getElementById('input-fov');
+const valFov = document.getElementById('val-fov');
+
+const STORAGE_KEY = 'sector_8x12_settings_v1';
+
+// Renderer
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.1;
+renderer.toneMappingExposure = 1.12;
 renderer.autoClear = false;
 
-// Main World Scene
+// Main World Scene (fog & far plane scaled for 24m x 24m chambers)
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x110e0b);
-scene.fog = new THREE.FogExp2(0x14100c, 0.052);
+scene.fog = new THREE.FogExp2(0x14100c, 0.021);
 
-const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 45);
+const camera = new THREE.PerspectiveCamera(
+  CONFIG.DEFAULT_FOV,
+  window.innerWidth / window.innerHeight,
+  0.1,
+  115
+);
 scene.add(camera);
 
-// Base wasteland ambient fill
-const hemiLight = new THREE.HemisphereLight(0x8a7558, 0x241d16, 0.42);
+const hemiLight = new THREE.HemisphereLight(0x8a7558, 0x241d16, 0.45);
 scene.add(hemiLight);
 
-// Floating wasteland dust particles following player
-const dustCount = 220;
+// Floating wasteland dust particles scaled to 24m chamber
+const dustCount = 320;
 const dustPositions = new Float32Array(dustCount * 3);
 for (let i = 0; i < dustCount; i++) {
-  dustPositions[i * 3] = (Math.random() - 0.5) * 18;
+  dustPositions[i * 3] = (Math.random() - 0.5) * 34;
   dustPositions[i * 3 + 1] = Math.random() * CONFIG.ROOM_HEIGHT;
-  dustPositions[i * 3 + 2] = (Math.random() - 0.5) * 18;
+  dustPositions[i * 3 + 2] = (Math.random() - 0.5) * 34;
 }
 const dustGeo = new THREE.BufferGeometry();
 dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
 const dustMat = new THREE.PointsMaterial({
   color: 0xd9c29e,
-  size: 0.032,
+  size: 0.05,
   transparent: true,
-  opacity: 0.35,
+  opacity: 0.34,
   depthWrite: false,
 });
 const dustPoints = new THREE.Points(dustGeo, dustMat);
 scene.add(dustPoints);
 
-// Shared materials & handheld map
 const materials = createWastelandMaterials();
 const handheldMap = new HandheldMap();
 
@@ -74,6 +87,8 @@ let visitedCount = 1;
 let lastRoomKey = '';
 let lastMapYaw = 999;
 let exitTriggered = false;
+let swipeToastText = '';
+let swipeToastTimer = 0;
 
 const player = new PlayerController(camera, canvas, {
   onLockChange(locked) {
@@ -81,6 +96,7 @@ const player = new PlayerController(camera, canvas, {
       overlay.classList.add('hidden');
       exitBanner.classList.add('hidden');
       hud.classList.remove('hidden');
+      btnStart.textContent = '继续探索';
     } else {
       if (exitBanner.classList.contains('hidden')) {
         overlay.classList.remove('hidden');
@@ -102,9 +118,24 @@ const player = new PlayerController(camera, canvas, {
   },
   onInteract() {
     if (!world) return;
-    const door = world.getNearestDoor(player.position.x, player.position.z, 3.2);
-    if (door) {
-      world.toggleDoor(door);
+    const door = world.getNearestDoor(player.position.x, player.position.z);
+    if (!door) return;
+    const res = world.swipeDoor(door);
+    if (!res) return;
+
+    handheldMap.triggerKeycardSwipe(res.opened);
+    updateActiveDoorHud();
+    forceRedrawMap();
+
+    if (res.opened && res.closedOther) {
+      swipeToastText = `已刷卡开启 ${res.door.label}（上一扇门已立即关闭）`;
+      swipeToastTimer = 2.0;
+    } else if (res.opened) {
+      swipeToastText = `已刷卡开启 ${res.door.label}`;
+      swipeToastTimer = 1.6;
+    } else {
+      swipeToastText = `已刷卡关闭 ${res.door.label}`;
+      swipeToastTimer = 1.4;
     }
   },
   onRegenerate() {
@@ -112,10 +143,71 @@ const player = new PlayerController(camera, canvas, {
   },
 });
 
+// Load & bind Settings (Sensitivity + FOV)
+function loadSettings() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (typeof saved.sens === 'number') {
+      inputSens.value = String(saved.sens);
+      player.setSensitivityMultiplier(saved.sens);
+      valSens.textContent = `${saved.sens.toFixed(2)}x`;
+    }
+    if (typeof saved.fov === 'number') {
+      inputFov.value = String(saved.fov);
+      player.setBaseFov(saved.fov);
+      valFov.textContent = `${saved.fov}°`;
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function saveSettings() {
+  try {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        sens: Number(inputSens.value),
+        fov: Number(inputFov.value),
+      })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+inputSens.addEventListener('input', () => {
+  const v = Number(inputSens.value);
+  player.setSensitivityMultiplier(v);
+  valSens.textContent = `${v.toFixed(2)}x`;
+  saveSettings();
+});
+
+inputFov.addEventListener('input', () => {
+  const v = Number(inputFov.value);
+  player.setBaseFov(v);
+  valFov.textContent = `${v}°`;
+  saveSettings();
+});
+
+loadSettings();
+
+function updateActiveDoorHud() {
+  if (world && world.activeDoor) {
+    hudActiveDoor.textContent = world.activeDoor.label;
+    hudActiveDoor.classList.add('open');
+  } else {
+    hudActiveDoor.textContent = '无 (全部密闭)';
+    hudActiveDoor.classList.remove('open');
+  }
+}
+
 function forceRedrawMap() {
   if (!layout) return;
   const { r, c } = player.getRoomCoords();
-  handheldMap.redraw(layout, r, c, player.yaw);
+  handheldMap.redraw(layout, r, c, player.yaw, world ? world.activeDoor : null);
   lastMapYaw = player.yaw;
 }
 
@@ -139,9 +231,8 @@ function buildNewFacility(seed) {
   exitTriggered = false;
   lastRoomKey = '';
 
-  // Face toward an open doorway in the starting room
   const startCell = layout.cells[layout.start.r][layout.start.c];
-  let startYaw = -Math.PI * 0.5; // East
+  let startYaw = -Math.PI * 0.5;
   if (startCell.doors.E) startYaw = -Math.PI * 0.5;
   else if (startCell.doors.S) startYaw = Math.PI;
   else if (startCell.doors.N) startYaw = 0;
@@ -151,6 +242,7 @@ function buildNewFacility(seed) {
   hudSeed.textContent = `#${layout.seed}`;
   overlayStatus.textContent = `当前 8×12 布局种子 #${layout.seed} · 入口 ${layout.start.code} → 出口 ${layout.exit.code} (最短 ${layout.exit.minSteps} 间)`;
   updateRoomHud(layout.start.r, layout.start.c);
+  updateActiveDoorHud();
   forceRedrawMap();
 }
 
@@ -174,7 +266,6 @@ btnNewLayout.addEventListener('click', () => {
   player.lock();
 });
 
-// Resize handler
 window.addEventListener('resize', () => {
   const w = window.innerWidth;
   const h = window.innerHeight;
@@ -184,10 +275,8 @@ window.addEventListener('resize', () => {
   handheldMap.onResize(w, h);
 });
 
-// Initialize initial 8x12 facility
 buildNewFacility();
 
-// Main loop
 const clock = new THREE.Clock();
 function animate() {
   requestAnimationFrame(animate);
@@ -199,7 +288,6 @@ function animate() {
     const room = player.getRoomCoords();
     const roomKey = `${room.r}_${room.c}`;
 
-    // Mark newly entered room as explored and update HUD + handheld map
     if (roomKey !== lastRoomKey) {
       lastRoomKey = roomKey;
       const cell = layout.cells[room.r][room.c];
@@ -216,16 +304,33 @@ function animate() {
         exitBanner.classList.remove('hidden');
       }
     } else if (Math.abs(player.yaw - lastMapYaw) > 0.055) {
-      // Smoothly refresh heading arrow on handheld map as player turns
       forceRedrawMap();
     }
 
-    // Update nearby door prompt
+    // Sprint badge visibility
+    if (player.isLocked && player.isSprinting) {
+      sprintBadge.classList.remove('hidden');
+    } else {
+      sprintBadge.classList.add('hidden');
+    }
+
+    // Interact prompt / swipe toast
+    if (swipeToastTimer > 0) {
+      swipeToastTimer -= dt;
+    }
+
     if (player.isLocked) {
-      const nearDoor = world.getNearestDoor(player.position.x, player.position.z, 3.0);
-      if (nearDoor) {
-        interactPrompt.textContent =
-          nearDoor.openAmount > 0.5 ? '[E] 关闭气密防爆门' : '[E] 开启气密防爆门';
+      const nearDoor = world.getNearestDoor(player.position.x, player.position.z);
+      if (swipeToastTimer > 0) {
+        interactPrompt.textContent = swipeToastText;
+        interactPrompt.classList.remove('hidden');
+      } else if (nearDoor) {
+        const isCurrentOpen = world.activeDoor === nearDoor && nearDoor.targetOpen === 1;
+        interactPrompt.textContent = isCurrentOpen
+          ? `[E / 左键] 刷门卡关闭 (${nearDoor.label})`
+          : world.activeDoor
+            ? `[E / 左键] 刷门卡开启 (${nearDoor.label} · 将关闭上一扇门)`
+            : `[E / 左键] 刷门卡开启 (${nearDoor.label})`;
         interactPrompt.classList.remove('hidden');
       } else {
         interactPrompt.classList.add('hidden');
@@ -234,10 +339,9 @@ function animate() {
       interactPrompt.classList.add('hidden');
     }
 
-    // Keep dust cloud centered near player with gentle drift
     dustPoints.position.set(
       player.position.x,
-      Math.sin(elapsed * 0.4) * 0.15,
+      Math.sin(elapsed * 0.4) * 0.25,
       player.position.z
     );
 
@@ -245,7 +349,6 @@ function animate() {
     handheldMap.update(dt, player.moveSpeedRatio);
   }
 
-  // Dual-pass render: 3D wasteland world first, then handheld map overlay without wall clipping
   renderer.clear();
   renderer.render(scene, camera);
   renderer.clearDepth();
