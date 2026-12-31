@@ -15,8 +15,9 @@ export const CONFIG = {
   DOOR_OPEN_SPEED: 3.1,
   DOOR_CLOSE_SPEED: 5.2,
 
-  // Radiation source rooms placed randomly across the 8x12 map
+  // Radiation source rooms and radiation-shielded safe rooms placed across the 8x12 map
   RADIATION_SOURCE_COUNT: 5,
+  SAFE_ROOM_COUNT: 6,
 
   // Player controller parameters (tuned for 16m chambers)
   PLAYER_EYE_HEIGHT: 1.7,
@@ -58,6 +59,13 @@ export const ROOM_ARCHETYPES = {
     lightColor: 0x62e388,
     lightIntensity: 54,
     flicker: 0.08,
+  },
+  SAFE: {
+    id: 'SAFE',
+    label: '防辐射安全屋 // SAFE ROOM',
+    lightColor: 0x6cd8e8,
+    lightIntensity: 42,
+    flicker: 0.03,
   },
   BUNKER: {
     id: 'BUNKER',

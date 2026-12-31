@@ -203,6 +203,96 @@ export class WastelandWorld {
     const readerBodyGeo = new THREE.BoxGeometry(0.24, 0.38, 0.11);
     const readerLedGeo = new THREE.BoxGeometry(0.16, 0.07, 0.04);
 
+    // Helper: builds a radiation-shielded transparent sliding glass door on the Safe Room side
+    const buildGlassDoorAssembly = (axis, cx, cz, dirSign) => {
+      const glassOffset = T * 0.5 + 0.14;
+      const gx = axis === 'Z' ? cx + dirSign * glassOffset : cx;
+      const gz = axis === 'X' ? cz + dirSign * glassOffset : cz;
+
+      const paneW = DW * 0.5 - 0.04;
+      const paneH = DH - 0.14;
+      const makeLeaf = (isLeft) => {
+        const g = new THREE.Group();
+        const paneGeo =
+          axis === 'X'
+            ? new THREE.BoxGeometry(paneW, paneH, 0.05)
+            : new THREE.BoxGeometry(0.05, paneH, paneW);
+        const pane = new THREE.Mesh(paneGeo, this.materials.glassDoor);
+        g.add(pane);
+
+        // Top & bottom metallic glass rails
+        const railGeo =
+          axis === 'X'
+            ? new THREE.BoxGeometry(DW * 0.5, 0.12, 0.09)
+            : new THREE.BoxGeometry(0.09, 0.12, DW * 0.5);
+        const topRail = new THREE.Mesh(railGeo, this.materials.glassFrame);
+        topRail.position.y = paneH * 0.5 - 0.02;
+        const botRail = new THREE.Mesh(railGeo, this.materials.glassFrame);
+        botRail.position.y = -paneH * 0.5 + 0.02;
+        g.add(topRail, botRail);
+
+        // Mid horizontal reinforcement bar (subtle eye-level reference)
+        const midBarGeo =
+          axis === 'X'
+            ? new THREE.BoxGeometry(DW * 0.5, 0.05, 0.07)
+            : new THREE.BoxGeometry(0.07, 0.05, DW * 0.5);
+        const midBar = new THREE.Mesh(midBarGeo, this.materials.glassFrame);
+        midBar.position.y = -0.35;
+        g.add(midBar);
+
+        // Inner center-seam cyan seal strip
+        const seamGeo =
+          axis === 'X'
+            ? new THREE.BoxGeometry(0.04, paneH - 0.1, 0.08)
+            : new THREE.BoxGeometry(0.08, paneH - 0.1, 0.04);
+        const seam = new THREE.Mesh(seamGeo, this.materials.ledCyan);
+        const edgeSign = isLeft ? 1 : -1;
+        if (axis === 'X') seam.position.x = edgeSign * (DW * 0.25 - 0.02);
+        else seam.position.z = edgeSign * (DW * 0.25 - 0.02);
+        g.add(seam);
+
+        return g;
+      };
+
+      const glassLeafL = makeLeaf(true);
+      const glassLeafR = makeLeaf(false);
+      if (axis === 'X') {
+        glassLeafL.position.set(gx - DW * 0.25, DH * 0.5, gz);
+        glassLeafR.position.set(gx + DW * 0.25, DH * 0.5, gz);
+      } else {
+        glassLeafL.position.set(gx, DH * 0.5, gz - DW * 0.25);
+        glassLeafR.position.set(gx, DH * 0.5, gz + DW * 0.25);
+      }
+      this.root.add(glassLeafL, glassLeafR);
+
+      // Slim inner glass frame housing bolted to the Safe Room wall
+      const gPostGeo = new THREE.BoxGeometry(0.14, DH, 0.14);
+      const gTopGeo =
+        axis === 'X'
+          ? new THREE.BoxGeometry(DW + 0.28, 0.14, 0.14)
+          : new THREE.BoxGeometry(0.14, 0.14, DW + 0.28);
+      const gPost1 = new THREE.Mesh(gPostGeo, this.materials.glassFrame);
+      const gPost2 = new THREE.Mesh(gPostGeo, this.materials.glassFrame);
+      const gTop = new THREE.Mesh(gTopGeo, this.materials.glassFrame);
+      if (axis === 'X') {
+        gPost1.position.set(gx - DW * 0.5 - 0.06, DH * 0.5, gz);
+        gPost2.position.set(gx + DW * 0.5 + 0.06, DH * 0.5, gz);
+        gTop.position.set(gx, DH + 0.05, gz);
+      } else {
+        gPost1.position.set(gx, DH * 0.5, gz - DW * 0.5 - 0.06);
+        gPost2.position.set(gx, DH * 0.5, gz + DW * 0.5 + 0.06);
+        gTop.position.set(gx, DH + 0.05, gz);
+      }
+      this.root.add(gPost1, gPost2, gTop);
+
+      const glassCollider =
+        axis === 'X'
+          ? { minX: gx - DW * 0.5, maxX: gx + DW * 0.5, minZ: gz - 0.12, maxZ: gz + 0.12 }
+          : { minX: gx - 0.12, maxX: gx + 0.12, minZ: gz - DW * 0.5, maxZ: gz + DW * 0.5 };
+
+      return { glassLeafL, glassLeafR, gx, gz, glassCollider };
+    };
+
     // 1. Horizontal walls
     for (let r = 0; r <= CONFIG.GRID_ROWS; r++) {
       for (let c = 0; c < CONFIG.GRID_COLS; c++) {
@@ -266,6 +356,14 @@ export class WastelandWorld {
           leafR.position.set(cx + DW * 0.25, DH * 0.5, cz);
           this.root.add(leafL, leafR);
 
+          const safeA = this.layout.cells[r - 1][c].isSafeRoom;
+          const safeB = this.layout.cells[r][c].isSafeRoom;
+          const hasGlassDoor = safeA || safeB;
+          const safeSide = safeA ? 'A' : safeB ? 'B' : null;
+          const glass = hasGlassDoor
+            ? buildGlassDoorAssembly('X', cx, cz, safeSide === 'A' ? -1 : 1)
+            : null;
+
           this.doors.push({
             id: `H_${r}_${c}`,
             rA: r - 1,
@@ -281,6 +379,15 @@ export class WastelandWorld {
             leds: [ledN, ledS, readerLedN, readerLedS],
             openAmount: 0,
             targetOpen: 0,
+            hasGlassDoor,
+            safeSide,
+            glassLeafL: glass ? glass.glassLeafL : null,
+            glassLeafR: glass ? glass.glassLeafR : null,
+            gx: glass ? glass.gx : cx,
+            gz: glass ? glass.gz : cz,
+            glassOpenAmount: hasGlassDoor ? 0 : 1,
+            glassTargetOpen: hasGlassDoor ? 0 : 1,
+            glassCollider: glass ? glass.glassCollider : null,
             slideDist: DW * 0.47,
             collider: {
               minX: cx - DW * 0.5,
@@ -364,6 +471,14 @@ export class WastelandWorld {
           leafR.position.set(cx, DH * 0.5, cz + DW * 0.25);
           this.root.add(leafL, leafR);
 
+          const safeA = this.layout.cells[r][c - 1].isSafeRoom;
+          const safeB = this.layout.cells[r][c].isSafeRoom;
+          const hasGlassDoor = safeA || safeB;
+          const safeSide = safeA ? 'A' : safeB ? 'B' : null;
+          const glass = hasGlassDoor
+            ? buildGlassDoorAssembly('Z', cx, cz, safeSide === 'A' ? -1 : 1)
+            : null;
+
           this.doors.push({
             id: `V_${r}_${c}`,
             rA: r,
@@ -379,6 +494,15 @@ export class WastelandWorld {
             leds: [ledW, ledE, readerLedW, readerLedE],
             openAmount: 0,
             targetOpen: 0,
+            hasGlassDoor,
+            safeSide,
+            glassLeafL: glass ? glass.glassLeafL : null,
+            glassLeafR: glass ? glass.glassLeafR : null,
+            gx: glass ? glass.gx : cx,
+            gz: glass ? glass.gz : cz,
+            glassOpenAmount: hasGlassDoor ? 0 : 1,
+            glassTargetOpen: hasGlassDoor ? 0 : 1,
+            glassCollider: glass ? glass.glassCollider : null,
             slideDist: DW * 0.47,
             collider: {
               minX: cx - T * 0.5,
@@ -561,6 +685,23 @@ export class WastelandWorld {
           }
         } else if (cell.archetype === 'EXIT') {
           this._buildExitAirlock(cx, cz, cell);
+        } else if (cell.archetype === 'SAFE') {
+          // Clean cyan perimeter floor trim to visually distinguish Safe Rooms
+          const trimLen = S - T - 1.2;
+          const trimH = 0.02;
+          const trimW = 0.14;
+          const trimGeoX = new THREE.BoxGeometry(trimLen, trimH, trimW);
+          const trimGeoZ = new THREE.BoxGeometry(trimW, trimH, trimLen);
+          const offset = S * 0.5 - T * 0.5 - 0.55;
+          const tN = new THREE.Mesh(trimGeoX, this.materials.ledCyan);
+          tN.position.set(cx, 0.015, cz - offset);
+          const tS = new THREE.Mesh(trimGeoX, this.materials.ledCyan);
+          tS.position.set(cx, 0.015, cz + offset);
+          const tW = new THREE.Mesh(trimGeoZ, this.materials.ledCyan);
+          tW.position.set(cx - offset, 0.015, cz);
+          const tE = new THREE.Mesh(trimGeoZ, this.materials.ledCyan);
+          tE.position.set(cx + offset, 0.015, cz);
+          this.root.add(tN, tS, tW, tE);
         }
       }
     }
@@ -678,12 +819,19 @@ export class WastelandWorld {
 
     for (let i = 0; i < this.doors.length; i++) {
       const d = this.doors[i];
-      if (d.openAmount >= 0.72) continue;
-      if (this._circleHitsBox(x, z, radius, d.collider)) {
-        if (this._circleHitsBox(curX, curZ, radius, d.collider)) {
-          continue;
+      if (d.openAmount < 0.72) {
+        if (this._circleHitsBox(x, z, radius, d.collider)) {
+          if (!this._circleHitsBox(curX, curZ, radius, d.collider)) {
+            return true;
+          }
         }
-        return true;
+      }
+      if (d.hasGlassDoor && d.glassOpenAmount < 0.72 && d.glassCollider) {
+        if (this._circleHitsBox(x, z, radius, d.glassCollider)) {
+          if (!this._circleHitsBox(curX, curZ, radius, d.glassCollider)) {
+            return true;
+          }
+        }
       }
     }
     return false;
@@ -716,32 +864,98 @@ export class WastelandWorld {
     return null;
   }
 
-  swipeDoor(door) {
+  swipeDoor(door, playerRoom = null) {
     if (!door) return null;
 
+    const inSafeRoom =
+      playerRoom &&
+      this.layout.cells[playerRoom.r] &&
+      this.layout.cells[playerRoom.r][playerRoom.c] &&
+      this.layout.cells[playerRoom.r][playerRoom.c].isSafeRoom;
+
+    const closeOtherActive = () => {
+      if (this.activeDoor && this.activeDoor !== door) {
+        this.activeDoor.targetOpen = 0;
+        if (this.activeDoor.hasGlassDoor) {
+          this.activeDoor.glassTargetOpen = 0;
+        }
+        return true;
+      }
+      return false;
+    };
+
+    // Safe Room two-stage door logic when swiping from INSIDE a Safe Room:
+    // Stage 1: Open blast door ONLY while transparent glass door stays closed (blocks radiation!)
+    // Stage 2: Open transparent glass door to allow passage
+    // Stage 3: Close both doors
+    if (door.hasGlassDoor && inSafeRoom) {
+      if (this.activeDoor === door && door.targetOpen === 1 && door.glassTargetOpen === 0) {
+        door.glassTargetOpen = 1;
+        return {
+          opened: true,
+          stage: 'both_open',
+          shielded: false,
+          closedOther: false,
+          door,
+        };
+      }
+      if (this.activeDoor === door && door.targetOpen === 1 && door.glassTargetOpen === 1) {
+        door.targetOpen = 0;
+        door.glassTargetOpen = 0;
+        this.activeDoor = null;
+        return {
+          opened: false,
+          stage: 'closed',
+          shielded: false,
+          closedOther: false,
+          door,
+        };
+      }
+      const closedOther = closeOtherActive();
+      door.targetOpen = 1;
+      door.glassTargetOpen = 0;
+      this.activeDoor = door;
+      return {
+        opened: true,
+        stage: 'blast_only',
+        shielded: true,
+        closedOther,
+        door,
+      };
+    }
+
+    // Outside Safe Room (entering a Safe Room) or normal door: open/close full doorway
     if (this.activeDoor === door && door.targetOpen === 1) {
       door.targetOpen = 0;
+      if (door.hasGlassDoor) door.glassTargetOpen = 0;
       this.activeDoor = null;
-      return { opened: false, closedOther: false, door };
+      return { opened: false, stage: 'closed', shielded: false, closedOther: false, door };
     }
 
-    let closedOther = false;
-    if (this.activeDoor && this.activeDoor !== door) {
-      this.activeDoor.targetOpen = 0;
-      closedOther = true;
-    }
-
+    const closedOther = closeOtherActive();
     door.targetOpen = 1;
+    if (door.hasGlassDoor) door.glassTargetOpen = 1;
     this.activeDoor = door;
-    return { opened: true, closedOther, door };
+    return {
+      opened: true,
+      stage: door.hasGlassDoor ? 'both_open' : 'open',
+      shielded: false,
+      closedOther,
+      door,
+    };
   }
 
   closeDoor(door) {
-    if (!door) return;
+    if (!door) return false;
+    const wasOpen = door.targetOpen === 1 || (door.hasGlassDoor && door.glassTargetOpen === 1);
     door.targetOpen = 0;
+    if (door.hasGlassDoor) {
+      door.glassTargetOpen = 0;
+    }
     if (this.activeDoor === door) {
       this.activeDoor = null;
     }
+    return wasOpen;
   }
 
   update(dt, elapsed, playerPos, playerRoom) {
@@ -767,12 +981,38 @@ export class WastelandWorld {
         }
       }
 
+      if (d.hasGlassDoor && Math.abs(d.glassOpenAmount - d.glassTargetOpen) > 0.001) {
+        const gSpeed =
+          d.glassTargetOpen > d.glassOpenAmount
+            ? CONFIG.DOOR_OPEN_SPEED * 1.15
+            : CONFIG.DOOR_CLOSE_SPEED;
+        const gStep = gSpeed * dt;
+        if (d.glassOpenAmount < d.glassTargetOpen) {
+          d.glassOpenAmount = Math.min(d.glassTargetOpen, d.glassOpenAmount + gStep);
+        } else {
+          d.glassOpenAmount = Math.max(d.glassTargetOpen, d.glassOpenAmount - gStep);
+        }
+
+        const gOffset = d.glassOpenAmount * d.slideDist;
+        const halfDoor = CONFIG.DOOR_WIDTH * 0.25;
+        if (d.axis === 'X') {
+          d.glassLeafL.position.x = d.gx - halfDoor - gOffset;
+          d.glassLeafR.position.x = d.gx + halfDoor + gOffset;
+        } else {
+          d.glassLeafL.position.z = d.gz - halfDoor - gOffset;
+          d.glassLeafR.position.z = d.gz + halfDoor + gOffset;
+        }
+      }
+
       const isActive = this.activeDoor === d && d.targetOpen === 1;
-      const ledMat = isActive
-        ? this.materials.ledGreen
-        : d.openAmount > 0.05
-          ? this.materials.ledAmber
-          : this.materials.ledRed;
+      const isShieldedOpen = isActive && d.hasGlassDoor && d.glassTargetOpen === 0;
+      const ledMat = isShieldedOpen
+        ? this.materials.ledCyan
+        : isActive
+          ? this.materials.ledGreen
+          : d.openAmount > 0.05
+            ? this.materials.ledAmber
+            : this.materials.ledRed;
       for (let i = 0; i < d.leds.length; i++) {
         d.leds[i].material = ledMat;
       }

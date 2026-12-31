@@ -709,6 +709,8 @@ export class HandheldMap {
           ctx.fillStyle = 'rgba(206, 126, 44, 0.48)';
         } else if (cell.hasRadiationSource) {
           ctx.fillStyle = 'rgba(130, 198, 48, 0.42)';
+        } else if (cell.isSafeRoom || cell.archetype === 'SAFE') {
+          ctx.fillStyle = 'rgba(54, 178, 198, 0.44)';
         } else if (cell.archetype === 'EXIT') {
           ctx.fillStyle = 'rgba(54, 158, 86, 0.45)';
         } else if (cell.archetype === 'ENTRY') {
@@ -774,6 +776,11 @@ export class HandheldMap {
           ctx.font = 'bold 14px Consolas, monospace';
           ctx.textAlign = 'center';
           ctx.fillText('EXIT', x + cellSize * 0.5, y + cellSize * 0.5 + 1);
+        } else if (cell.isSafeRoom || cell.archetype === 'SAFE') {
+          ctx.fillStyle = '#0d4e5c';
+          ctx.font = 'bold 13px Consolas, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText('SAFE', x + cellSize * 0.5, y + cellSize * 0.5 + 1);
         } else if (cell.hasRadiationSource) {
           ctx.fillStyle = '#244d0a';
           ctx.font = 'bold 20px Consolas, monospace';
@@ -781,6 +788,23 @@ export class HandheldMap {
           ctx.fillText('☢', x + cellSize * 0.5, y + cellSize * 0.5 + 1);
         }
       }
+    }
+
+    if (this.revealAll && layout.mainPath && layout.mainPath.length > 1) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(196, 114, 24, 0.72)';
+      ctx.lineWidth = 3.2;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      for (let i = 0; i < layout.mainPath.length; i++) {
+        const pt = layout.mainPath[i];
+        const mx = originX + (pt.c + 0.5) * cellSize;
+        const my = originY + (pt.r + 0.5) * cellSize;
+        if (i === 0) ctx.moveTo(mx, my);
+        else ctx.lineTo(mx, my);
+      }
+      ctx.stroke();
+      ctx.restore();
     }
 
     if (this.revealAll && layout.radiationSources) {
@@ -848,9 +872,9 @@ export class HandheldMap {
     ctx.restore();
 
     ctx.fillStyle = '#33281d';
-    ctx.font = 'bold 16px Consolas, monospace';
+    ctx.font = 'bold 15px Consolas, monospace';
     ctx.textAlign = 'left';
-    ctx.fillText('▲ 位置  |  ● 唯一开门  |  ☢ 辐射源(周围8格花屏)  |  EXIT 出口', 42, H - 46);
+    ctx.fillText('▲ 位置 | ● 唯一开门 | SAFE 安全屋(双层透明门) | ☢ 辐射源 | EXIT 单门出口', 42, H - 46);
     ctx.textAlign = 'right';
     ctx.fillText('[G] 全图/迷雾', W - 42, H - 46);
 

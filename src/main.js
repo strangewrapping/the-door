@@ -274,17 +274,47 @@ function trySwipeDoor() {
     return;
   }
 
-  const res = world.swipeDoor(door);
+  const playerRoom = player.getRoomCoords();
+  const res = world.swipeDoor(door, playerRoom);
   if (!res) return;
 
   soundEngine.playCardBeep(res.opened);
-  soundEngine.playDoorSlide(false);
+  if (res.stage === 'both_open' && res.door.hasGlassDoor && layout.cells[playerRoom.r][playerRoom.c].isSafeRoom) {
+    soundEngine.playGlassSlide();
+  } else {
+    soundEngine.playDoorSlide(false);
+  }
   equipment.triggerKeycardSwipe(res.opened);
   updateActiveDoorHud();
   forceRedrawMap();
 
   if (res.opened) {
-    const targetCell = world.getTargetRoomAcrossDoor(res.door, player.getRoomCoords());
+    const targetCell = world.getTargetRoomAcrossDoor(res.door, playerRoom);
+
+    // Stage 1 inside Safe Room: blast door opened, transparent glass door stays closed & shields radiation!
+    if (res.stage === 'blast_only' && res.shielded) {
+      if (targetCell && !targetCell.visited) {
+        targetCell.visited = true;
+        visitedCount++;
+        hudVisited.textContent = String(visitedCount);
+      }
+      forceRedrawMap();
+
+      if (targetCell && targetCell.hasRadiationSource) {
+        soundEngine.playShieldBlockPing();
+        showToast(
+          `🛡️ 联通门已开 · 透明隔离门已阻挡 ${targetCell.code} 强辐射！（再刷一次将开启透明门）`,
+          3.0
+        );
+      } else if (targetCell) {
+        showToast(
+          `已开启联通门（透明门密闭中 · ${targetCell.code} 无辐射，再刷一次开启透明门）`,
+          2.2
+        );
+      }
+      return;
+    }
+
     if (targetCell && targetCell.hasRadiationSource) {
       if (!targetCell.visited) {
         targetCell.visited = true;
@@ -302,7 +332,9 @@ function trySwipeDoor() {
     }
   }
 
-  if (res.opened && res.closedOther) {
+  if (res.opened && res.stage === 'both_open' && res.door.hasGlassDoor && layout.cells[playerRoom.r][playerRoom.c].isSafeRoom) {
+    showToast(`已开启透明隔离门，可通行 ${res.door.label}`, 1.6);
+  } else if (res.opened && res.closedOther) {
     showToast(`已刷卡开启 ${res.door.label}（上一扇门已立即关闭）`, 2.0);
   } else if (res.opened) {
     showToast(`已刷卡开启 ${res.door.label}`, 1.5);
@@ -442,7 +474,10 @@ updateHotbarUI();
 
 function updateActiveDoorHud() {
   if (world && world.activeDoor) {
-    hudActiveDoor.textContent = world.activeDoor.label;
+    const isShielded = world.activeDoor.hasGlassDoor && world.activeDoor.glassTargetOpen === 0;
+    hudActiveDoor.textContent = isShielded
+      ? `${world.activeDoor.label} (透明门隔离中)`
+      : world.activeDoor.label;
     hudActiveDoor.classList.add('open');
   } else {
     hudActiveDoor.textContent = '无 (全部密闭)';
@@ -496,7 +531,7 @@ function buildNewFacility(seed) {
   player.teleportToRoom(layout.start.r, layout.start.c, startYaw);
 
   hudSeed.textContent = `#${layout.seed}`;
-  overlayStatus.textContent = `当前种子 #${layout.seed} · 入口 ${layout.start.code} → 出口 ${layout.exit.code} · 随机辐射源 ${layout.radiationSources.length} 处`;
+  overlayStatus.textContent = `当前种子 #${layout.seed} · 入口 ${layout.start.code} → 单门出口 ${layout.exit.code} (主路线 ${layout.exit.minSteps} 步) · 安全屋 ${layout.safeRooms.length} 间 · 辐射源 ${layout.radiationSources.length} 处`;
   updateRoomHud(layout.start.r, layout.start.c);
   updateActiveDoorHud();
   forceRedrawMap();
@@ -614,6 +649,27 @@ function animate() {
 
         if (!cardBtn) {
           interactPrompt.textContent = `靠近 ${nearDoor.label} · 请先切出「权限门卡」(滚轮 / 1)`;
+        } else if (nearDoor.hasGlassDoor && cell.isSafeRoom) {
+          const isBlastOnly =
+            world.activeDoor === nearDoor &&
+            nearDoor.targetOpen === 1 &&
+            nearDoor.glassTargetOpen === 0;
+          const isBothOpen =
+            world.activeDoor === nearDoor &&
+            nearDoor.targetOpen === 1 &&
+            nearDoor.glassTargetOpen === 1;
+          if (isBlastOnly) {
+            const targetCell = world.getTargetRoomAcrossDoor(nearDoor, room);
+            if (targetCell && targetCell.hasRadiationSource) {
+              interactPrompt.textContent = `⚠ 透明门外 ${targetCell.code} 存在强辐射！[${cardBtn}] 强行开启透明门（会受伤）`;
+            } else {
+              interactPrompt.textContent = `[${cardBtn}] 开启透明隔离门通行 (${nearDoor.label})`;
+            }
+          } else if (isBothOpen) {
+            interactPrompt.textContent = `[${cardBtn}] 刷门卡关闭双层门 (${nearDoor.label})`;
+          } else {
+            interactPrompt.textContent = `[${cardBtn}] 先开联通门侦查（透明门保持隔离 · ${nearDoor.label}）`;
+          }
         } else {
           const isCurrentOpen = world.activeDoor === nearDoor && nearDoor.targetOpen === 1;
           interactPrompt.textContent = isCurrentOpen

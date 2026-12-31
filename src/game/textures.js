@@ -307,6 +307,27 @@ export function createWastelandMaterials() {
       emissiveIntensity: 1.4,
       roughness: 0.3,
     }),
+    ledCyan: new THREE.MeshStandardMaterial({
+      color: 0x62e5f5,
+      emissive: 0x2ec7db,
+      emissiveIntensity: 2.1,
+      roughness: 0.25,
+    }),
+    glassDoor: new THREE.MeshStandardMaterial({
+      color: 0x8beeff,
+      emissive: 0x165563,
+      emissiveIntensity: 0.42,
+      roughness: 0.12,
+      metalness: 0.22,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+    }),
+    glassFrame: new THREE.MeshStandardMaterial({
+      color: 0x284048,
+      roughness: 0.48,
+      metalness: 0.72,
+    }),
   };
 }
 
@@ -317,22 +338,29 @@ export function createRoomPlaqueMaterial(roomCode, archetype) {
   const canvas = makeCanvas(256, 96);
   const ctx = canvas.getContext('2d');
 
-  ctx.fillStyle = archetype === 'EXIT' ? '#1f3324' : '#2a251f';
+  const isExit = archetype === 'EXIT';
+  const isSafe = archetype === 'SAFE';
+
+  ctx.fillStyle = isExit ? '#1f3324' : isSafe ? '#182f36' : '#2a251f';
   ctx.fillRect(0, 0, 256, 96);
 
-  ctx.strokeStyle = archetype === 'EXIT' ? '#5ed17d' : '#b88240';
+  ctx.strokeStyle = isExit ? '#5ed17d' : isSafe ? '#5bd8e8' : '#b88240';
   ctx.lineWidth = 5;
   ctx.strokeRect(4, 4, 248, 88);
 
-  ctx.fillStyle = archetype === 'EXIT' ? '#95f5ad' : '#ead9bd';
+  ctx.fillStyle = isExit ? '#95f5ad' : isSafe ? '#b8f5ff' : '#ead9bd';
   ctx.font = 'bold 46px Consolas, monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(roomCode, 128, 42);
 
-  ctx.fillStyle = archetype === 'EXIT' ? '#6be088' : '#c98e46';
+  ctx.fillStyle = isExit ? '#6be088' : isSafe ? '#66dce8' : '#c98e46';
   ctx.font = 'bold 14px Consolas, monospace';
-  ctx.fillText(archetype === 'EXIT' ? 'SURFACE EXIT' : `CELL // ${archetype}`, 128, 76);
+  ctx.fillText(
+    isExit ? 'SURFACE EXIT' : isSafe ? 'SAFE ROOM // SHIELDED' : `CELL // ${archetype}`,
+    128,
+    76
+  );
 
   addNoise(ctx, 256, 96, 10);
   const tex = finalizeTexture(canvas, 1, 1, true);
