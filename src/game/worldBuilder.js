@@ -6,7 +6,8 @@ import { createRoomPlaqueMaterial } from './textures.js';
 /**
  * Builds the 3D 8x12 enclosed wasteland grid world (16m x 16m x 5.4m per chamber,
  * open interiors with no columns), keycard-controlled single-active sliding blast doors,
- * wall card readers, glowing radiation source canisters, and AABB collision index.
+ * wall card readers, radiation source canisters (no wall-bleeding green light),
+ * and AABB collision index.
  */
 export class WastelandWorld {
   constructor(scene, materials, layout) {
@@ -37,11 +38,12 @@ export class WastelandWorld {
     this.wallMatSide.map.repeat.set(1.7, 1.5);
     this.wallMatSide.map.needsUpdate = true;
 
+    // Local emissive material on the radiation canister itself (does NOT emit a wall-bleeding PointLight)
     this.radCoreMat = new THREE.MeshStandardMaterial({
-      color: 0x7eff5c,
-      emissive: 0x4de62c,
-      emissiveIntensity: 2.2,
-      roughness: 0.3,
+      color: 0xb8c948,
+      emissive: 0x738a22,
+      emissiveIntensity: 1.35,
+      roughness: 0.35,
     });
     this.radHazardMat = new THREE.MeshStandardMaterial({
       color: 0xc99c28,
@@ -183,6 +185,10 @@ export class WastelandWorld {
 
           this.doors.push({
             id: `H_${r}_${c}`,
+            rA: r - 1,
+            cA: c,
+            rB: r,
+            cB: c,
             label: `${formatRoomCode(r - 1, c)} ⇄ ${formatRoomCode(r, c)}`,
             axis: 'X',
             cx,
@@ -277,6 +283,10 @@ export class WastelandWorld {
 
           this.doors.push({
             id: `V_${r}_${c}`,
+            rA: r,
+            cA: c - 1,
+            rB: r,
+            cB: c,
             label: `${formatRoomCode(r, c - 1)} ⇄ ${formatRoomCode(r, c)}`,
             axis: 'Z',
             cx,
@@ -300,7 +310,6 @@ export class WastelandWorld {
   }
 
   _buildCornerPillars() {
-    // Only subtle wall-joint seams at outer grid corners (no interior room pillars)
     const S = CONFIG.ROOM_SIZE;
     const H = CONFIG.ROOM_HEIGHT;
     const count = (CONFIG.GRID_ROWS + 1) * (CONFIG.GRID_COLS + 1);
@@ -343,14 +352,14 @@ export class WastelandWorld {
         const cx = (c + 0.5) * S;
         const cz = (r + 0.5) * S;
 
-        // 1. Ceiling fluorescent cage lamp + emissive tube
+        // 1. Ceiling fluorescent cage lamp (normal warm bunker color — NO green bleed!)
         const housing = new THREE.Mesh(lampHousingGeo, this.materials.darkSteel);
         housing.position.set(cx, H - 0.12, cz);
         this.root.add(housing);
 
         const tubeMat = new THREE.MeshStandardMaterial({
-          color: cell.hasRadiationSource ? 0x92f078 : arch.lightColor,
-          emissive: cell.hasRadiationSource ? 0x6ce34f : arch.lightColor,
+          color: arch.lightColor,
+          emissive: arch.lightColor,
           emissiveIntensity: cell.archetype === 'BLACKOUT' ? 0.55 : 1.55,
           roughness: 0.4,
         });
@@ -365,7 +374,6 @@ export class WastelandWorld {
           y: H - 0.55,
           z: cz,
           arch,
-          hasRadiationSource: cell.hasRadiationSource,
           tubeMat,
           phase: rng() * Math.PI * 2,
         });
@@ -466,7 +474,7 @@ export class WastelandWorld {
           this._buildExitAirlock(cx, cz, cell);
         }
 
-        // 5. Radiation Source containment canister in marked rooms
+        // 5. Radiation Source containment canister in marked rooms (no light bleed!)
         if (cell.hasRadiationSource) {
           this._buildRadiationSource(cx, cz);
         }
@@ -478,61 +486,43 @@ export class WastelandWorld {
     const group = new THREE.Group();
     group.position.set(cx, 0, cz);
 
-    // Concrete pedestal base
     const base = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.15, 1.3, 0.3, 12),
+      new THREE.CylinderGeometry(1.05, 1.2, 0.28, 12),
       this.materials.darkSteel
     );
-    base.position.y = 0.15;
+    base.position.y = 0.14;
     group.add(base);
 
-    // Hazard-yellow containment frame rings
     const ringBot = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.68, 0.68, 0.22, 14),
+      new THREE.CylinderGeometry(0.65, 0.65, 0.22, 14),
       this.radHazardMat
     );
-    ringBot.position.y = 0.42;
+    ringBot.position.y = 0.4;
     const ringTop = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.68, 0.68, 0.22, 14),
+      new THREE.CylinderGeometry(0.65, 0.65, 0.22, 14),
       this.radHazardMat
     );
-    ringTop.position.y = 1.72;
+    ringTop.position.y = 1.68;
     group.add(ringBot, ringTop);
 
-    // Glowing radioactive isotope glass core
     const core = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.46, 0.46, 1.15, 16),
+      new THREE.CylinderGeometry(0.44, 0.44, 1.12, 16),
       this.radCoreMat
     );
-    core.position.y = 1.07;
+    core.position.y = 1.04;
     group.add(core);
 
-    // Vertical cage struts around core
-    const strutGeo = new THREE.BoxGeometry(0.08, 1.4, 0.08);
+    const strutGeo = new THREE.BoxGeometry(0.08, 1.38, 0.08);
     for (let i = 0; i < 4; i++) {
       const ang = (i * Math.PI) / 2;
       const strut = new THREE.Mesh(strutGeo, this.materials.darkSteel);
-      strut.position.set(Math.cos(ang) * 0.58, 1.07, Math.sin(ang) * 0.58);
+      strut.position.set(Math.cos(ang) * 0.56, 1.04, Math.sin(ang) * 0.56);
       group.add(strut);
     }
 
-    // Subtle glowing spill puddle on floor
-    const spill = new THREE.Mesh(
-      new THREE.CircleGeometry(1.75, 18),
-      new THREE.MeshBasicMaterial({
-        color: 0x5eff3b,
-        transparent: true,
-        opacity: 0.22,
-        depthWrite: false,
-      })
-    );
-    spill.rotation.x = -Math.PI / 2;
-    spill.position.y = 0.02;
-    group.add(spill);
-
     this.root.add(group);
-    this._addCollider(cx, cz, 1.5, 1.5);
-    this.radBeacons.push({ core, spill, phase: Math.random() * Math.PI * 2 });
+    this._addCollider(cx, cz, 1.45, 1.45);
+    this.radBeacons.push({ core, phase: Math.random() * Math.PI * 2 });
   }
 
   _buildExitAirlock(cx, cz, cell) {
@@ -573,7 +563,8 @@ export class WastelandWorld {
     exitGroup.add(beacon);
     this.exitBeaconMesh = beacon;
 
-    const beaconLight = new THREE.PointLight(0x52f282, 50, 26, 1.5);
+    // Keep exit beacon light short-range so it stays inside the exit room
+    const beaconLight = new THREE.PointLight(0x52f282, 26, 13, 1.8);
     beaconLight.position.set(0, 4.0, 1.1);
     exitGroup.add(beaconLight);
     this.exitBeaconLight = beaconLight;
@@ -582,8 +573,9 @@ export class WastelandWorld {
   }
 
   _initLightPool() {
-    for (let i = 0; i < CONFIG.ACTIVE_LIGHT_POOL_SIZE; i++) {
-      const light = new THREE.PointLight(0xdca468, 0, 28, 1.55);
+    // Only need 2 pooled lights: current room + room behind the single open door (zero wall bleed!)
+    for (let i = 0; i < 2; i++) {
+      const light = new THREE.PointLight(0xdca468, 0, 20, 1.65);
       light.position.set(0, -100, 0);
       this.root.add(light);
       this.lightPool.push(light);
@@ -685,21 +677,33 @@ export class WastelandWorld {
       }
     }
 
-    // Pooled PointLights
-    const ranked = this.roomFixtures
-      .filter(
-        (f) =>
-          Math.abs(f.r - playerRoom.r) <= 1 && Math.abs(f.c - playerRoom.c) <= 1
-      )
-      .sort(
-        (a, b) =>
-          Math.hypot(a.x - playerPos.x, a.z - playerPos.z) -
-          Math.hypot(b.x - playerPos.x, b.z - playerPos.z)
-      );
+    // Only illuminate the player's current room + the room across the open door (prevents any light bleed!)
+    const activeFixtures = [];
+    const curFixture = this.roomFixtures.find(
+      (f) => f.r === playerRoom.r && f.c === playerRoom.c
+    );
+    if (curFixture) activeFixtures.push(curFixture);
+
+    if (this.activeDoor && this.activeDoor.openAmount > 0.1) {
+      const d = this.activeDoor;
+      let otherR = -1;
+      let otherC = -1;
+      if (d.rA === playerRoom.r && d.cA === playerRoom.c) {
+        otherR = d.rB;
+        otherC = d.cB;
+      } else if (d.rB === playerRoom.r && d.cB === playerRoom.c) {
+        otherR = d.rA;
+        otherC = d.cA;
+      }
+      if (otherR >= 0) {
+        const adjFixture = this.roomFixtures.find((f) => f.r === otherR && f.c === otherC);
+        if (adjFixture) activeFixtures.push(adjFixture);
+      }
+    }
 
     for (let i = 0; i < this.lightPool.length; i++) {
       const light = this.lightPool[i];
-      const f = ranked[i];
+      const f = activeFixtures[i];
       if (!f) {
         light.intensity = 0;
         continue;
@@ -708,23 +712,18 @@ export class WastelandWorld {
         1 -
         f.arch.flicker *
           (0.5 + 0.5 * Math.sin(elapsed * 14.5 + f.phase) * Math.sin(elapsed * 3.7 + f.phase * 2));
-      light.color.setHex(f.hasRadiationSource ? 0x76e85a : f.arch.lightColor);
+      light.color.setHex(f.arch.lightColor);
       light.position.set(f.x, f.y, f.z);
-      light.intensity = (f.hasRadiationSource ? 48 : f.arch.lightIntensity) * flickerWave;
+      light.intensity = f.arch.lightIntensity * flickerWave;
       f.tubeMat.emissiveIntensity =
         (f.arch.id === 'BLACKOUT' ? 0.55 : 1.55) * flickerWave;
     }
 
-    // Pulse radiation cores
-    for (const rb of this.radBeacons) {
-      const p = 0.7 + 0.3 * Math.sin(elapsed * 3.4 + rb.phase);
-      rb.spill.material.opacity = 0.14 + p * 0.14;
-    }
-    this.radCoreMat.emissiveIntensity = 1.8 + 0.7 * Math.sin(elapsed * 4.5);
+    this.radCoreMat.emissiveIntensity = 1.15 + 0.4 * Math.sin(elapsed * 4.2);
 
     if (this.exitBeaconLight) {
       const pulse = 0.6 + 0.4 * Math.sin(elapsed * 4.2);
-      this.exitBeaconLight.intensity = 38 + pulse * 24;
+      this.exitBeaconLight.intensity = 18 + pulse * 14;
     }
   }
 

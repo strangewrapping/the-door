@@ -16,6 +16,9 @@ const hudVisited = document.getElementById('hud-visited');
 const hudSeed = document.getElementById('hud-seed');
 const hudActiveDoor = document.getElementById('hud-active-door');
 const hudMapMode = document.getElementById('hud-map-mode');
+const bioPanel = document.getElementById('bio-panel');
+const bioStatus = document.getElementById('bio-status');
+const radFlash = document.getElementById('rad-flash');
 const interactPrompt = document.getElementById('interact-prompt');
 const sprintBadge = document.getElementById('sprint-badge');
 const hotbarSlots = Array.from(document.querySelectorAll('.hotbar-slot'));
@@ -26,6 +29,9 @@ const btnRegen = document.getElementById('btn-regen');
 const exitBanner = document.getElementById('exit-banner');
 const btnContinue = document.getElementById('btn-continue');
 const btnNewLayout = document.getElementById('btn-new-layout');
+const gameoverBanner = document.getElementById('gameover-banner');
+const btnRetrySame = document.getElementById('btn-retry-same');
+const btnRetryNew = document.getElementById('btn-retry-new');
 
 // Settings DOM
 const inputSens = document.getElementById('input-sens');
@@ -34,6 +40,7 @@ const inputFov = document.getElementById('input-fov');
 const valFov = document.getElementById('val-fov');
 
 const STORAGE_KEY = 'sector_8x12_settings_v1';
+const MAX_RAD_HITS = 3;
 
 // Renderer
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -43,7 +50,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
 renderer.autoClear = false;
 
-// Main World Scene (fog & far plane scaled for 16m x 16m chambers)
+// Main World Scene
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x110e0b);
 scene.fog = new THREE.FogExp2(0x14100c, 0.03);
@@ -88,12 +95,49 @@ let visitedCount = 1;
 let lastRoomKey = '';
 let lastMapYaw = 999;
 let exitTriggered = false;
+let gameOver = false;
+let radHits = 0;
 let toastText = '';
 let toastTimer = 0;
+let radFlashTimer = 0;
 
-function showToast(msg, duration = 1.6) {
+function showToast(msg, duration = 1.8) {
   toastText = msg;
   toastTimer = duration;
+}
+
+function updateBioUI() {
+  bioPanel.classList.remove('rad-0', 'rad-1', 'rad-2', 'rad-3');
+  const clamped = Math.min(MAX_RAD_HITS, radHits);
+  bioPanel.classList.add(`rad-${clamped}`);
+  if (clamped === 0) {
+    bioStatus.textContent = '正常 0/3';
+  } else if (clamped === 1) {
+    bioStatus.textContent = '受辐射 1/3';
+  } else if (clamped === 2) {
+    bioStatus.textContent = '危重 2/3';
+  } else {
+    bioStatus.textContent = '致命 3/3';
+  }
+}
+
+function triggerRadiationHit(roomCode) {
+  if (gameOver) return;
+  radHits = Math.min(MAX_RAD_HITS, radHits + 1);
+  updateBioUI();
+
+  radFlash.classList.add('active');
+  radFlashTimer = 0.7;
+
+  if (radHits >= MAX_RAD_HITS) {
+    gameOver = true;
+    player.unlock();
+    gameoverBanner.classList.remove('hidden');
+  } else if (radHits === 1) {
+    showToast(`☢ 在 ${roomCode} 遭受第 1 次辐射暴露！（生命体征转橙）`, 2.6);
+  } else if (radHits === 2) {
+    showToast(`☢ 警告：在 ${roomCode} 遭受第 2 次辐射暴露！（生命体征转红，再中一次致死）`, 3.0);
+  }
 }
 
 function updateHotbarUI() {
@@ -115,9 +159,12 @@ function updateHotbarUI() {
 }
 
 function trySwipeDoor() {
-  if (!world) return;
+  if (!world || gameOver) return;
   const door = world.getNearestDoor(player.position.x, player.position.z);
-  if (!door) return;
+  if (!door) {
+    showToast('面前没有可刷卡的防爆门', 1.2);
+    return;
+  }
 
   if (!equipment.hasItemInHands('keycard')) {
     showToast('需手持「权限门卡」才可刷卡（滚轮或按 1 切出）', 1.8);
@@ -140,15 +187,30 @@ function trySwipeDoor() {
   }
 }
 
+/**
+ * Left-Click uses Left Hand item; Right-Click uses Right Hand item.
+ */
+function useHand(hand) {
+  if (gameOver) return;
+  const state = equipment.getEquippedState();
+  const itemId = hand === 'left' ? state.leftItem : state.rightItem;
+  if (itemId === 'keycard') {
+    trySwipeDoor();
+  } else if (itemId === 'map' || itemId === 'camcorder') {
+    equipment.toggleRaiseHand(hand);
+  }
+}
+
 const player = new PlayerController(camera, canvas, {
   onLockChange(locked) {
     if (locked) {
       overlay.classList.add('hidden');
       exitBanner.classList.add('hidden');
+      gameoverBanner.classList.add('hidden');
       hud.classList.remove('hidden');
       btnStart.textContent = '继续探索';
     } else {
-      if (exitBanner.classList.contains('hidden')) {
+      if (exitBanner.classList.contains('hidden') && gameoverBanner.classList.contains('hidden')) {
         overlay.classList.remove('hidden');
       }
     }
@@ -157,41 +219,40 @@ const player = new PlayerController(camera, canvas, {
     equipment.addMouseSway(dx, dy);
   },
   onSwapHands() {
+    if (gameOver) return;
     equipment.swapHands(() => {
       updateHotbarUI();
     });
   },
   onScrollRightItem(dir) {
+    if (gameOver) return;
     equipment.cycleRightItem(dir, () => {
       updateHotbarUI();
     });
   },
   onSelectHotbarSlot(slotIdx) {
+    if (gameOver) return;
     const def = ITEM_DEFS[slotIdx];
     if (!def) return;
     equipment.selectRightItem(def.id, () => {
       updateHotbarUI();
     });
   },
+  onUseLeftHand() {
+    useHand('left');
+  },
+  onUseRightHand() {
+    useHand('right');
+  },
   onToggleMap() {
+    if (gameOver) return;
     equipment.toggleRaiseMap();
-  },
-  onPrimaryAction() {
-    // Left click: swipe door if near one; otherwise if holding camcorder in right hand, raise/lower it
-    if (world && world.getNearestDoor(player.position.x, player.position.z)) {
-      trySwipeDoor();
-    } else if (equipment.getEquippedState().rightItem === 'camcorder') {
-      equipment.toggleRaisePrimary();
-    }
-  },
-  onSecondaryAction() {
-    // Right click: raise/lower primary inspectable tool (Camcorder screen or Map)
-    equipment.toggleRaisePrimary();
   },
   onInteract() {
     trySwipeDoor();
   },
   onToggleMapReveal() {
+    if (gameOver) return;
     const full = equipment.toggleRevealAll();
     hudMapMode.textContent = full
       ? '地图: 全图布局预览 [G 切回迷雾]'
@@ -290,7 +351,12 @@ function buildNewFacility(seed) {
   world = new WastelandWorld(scene, materials, layout);
   visitedCount = 1;
   exitTriggered = false;
-  lastRoomKey = '';
+  gameOver = false;
+  radHits = 0;
+  lastRoomKey = `${layout.start.r}_${layout.start.c}`;
+  updateBioUI();
+  gameoverBanner.classList.add('hidden');
+  exitBanner.classList.add('hidden');
 
   const startCell = layout.cells[layout.start.r][layout.start.c];
   let startYaw = -Math.PI * 0.5;
@@ -308,6 +374,9 @@ function buildNewFacility(seed) {
 }
 
 btnStart.addEventListener('click', () => {
+  if (gameOver) {
+    buildNewFacility(layout ? layout.seed : undefined);
+  }
   player.lock();
 });
 
@@ -322,6 +391,16 @@ btnContinue.addEventListener('click', () => {
 
 btnNewLayout.addEventListener('click', () => {
   exitBanner.classList.add('hidden');
+  buildNewFacility();
+  player.lock();
+});
+
+btnRetrySame.addEventListener('click', () => {
+  buildNewFacility(layout ? layout.seed : undefined);
+  player.lock();
+});
+
+btnRetryNew.addEventListener('click', () => {
   buildNewFacility();
   player.lock();
 });
@@ -343,8 +422,17 @@ function animate() {
   const dt = Math.min(clock.getDelta(), 0.05);
   const elapsed = clock.elapsedTime;
 
+  if (radFlashTimer > 0) {
+    radFlashTimer -= dt;
+    if (radFlashTimer <= 0) {
+      radFlash.classList.remove('active');
+    }
+  }
+
   if (world && layout) {
-    player.update(dt, world);
+    if (!gameOver) {
+      player.update(dt, world);
+    }
     const room = player.getRoomCoords();
     const roomKey = `${room.r}_${room.c}`;
     const cell = layout.cells[room.r][room.c];
@@ -359,7 +447,12 @@ function animate() {
       updateRoomHud(room.r, room.c);
       forceRedrawMap();
 
-      if (cell.archetype === 'EXIT' && !exitTriggered) {
+      // Radiation exposure check when entering a Radiation Source room
+      if (cell.hasRadiationSource) {
+        triggerRadiationHit(cell.code);
+      }
+
+      if (!gameOver && cell.archetype === 'EXIT' && !exitTriggered) {
         exitTriggered = true;
         player.unlock();
         exitBanner.classList.remove('hidden');
@@ -368,7 +461,6 @@ function animate() {
       forceRedrawMap();
     }
 
-    // Update live Camcorder LCD screen (glitches in radiation source & its 8 surrounding rooms)
     if (equipment.hasItemInHands('camcorder')) {
       equipment.updateCamcorderScreen(elapsed, cell.code, radStatus);
     }
@@ -383,21 +475,29 @@ function animate() {
       toastTimer -= dt;
     }
 
-    if (player.isLocked) {
+    if (player.isLocked && !gameOver) {
       const nearDoor = world.getNearestDoor(player.position.x, player.position.z);
       if (toastTimer > 0) {
         interactPrompt.textContent = toastText;
         interactPrompt.classList.remove('hidden');
       } else if (nearDoor) {
-        if (!equipment.hasItemInHands('keycard')) {
+        const eq = equipment.getEquippedState();
+        const cardBtn =
+          eq.leftItem === 'keycard'
+            ? '左键 / E'
+            : eq.rightItem === 'keycard'
+              ? '右键 / E'
+              : null;
+
+        if (!cardBtn) {
           interactPrompt.textContent = `靠近 ${nearDoor.label} · 请先切出「权限门卡」(滚轮 / 1)`;
         } else {
           const isCurrentOpen = world.activeDoor === nearDoor && nearDoor.targetOpen === 1;
           interactPrompt.textContent = isCurrentOpen
-            ? `[E / 左键] 刷门卡关闭 (${nearDoor.label})`
+            ? `[${cardBtn}] 刷门卡关闭 (${nearDoor.label})`
             : world.activeDoor
-              ? `[E / 左键] 刷门卡开启 (${nearDoor.label} · 将关闭上一扇门)`
-              : `[E / 左键] 刷门卡开启 (${nearDoor.label})`;
+              ? `[${cardBtn}] 刷门卡开启 (${nearDoor.label} · 将关闭上一扇门)`
+              : `[${cardBtn}] 刷门卡开启 (${nearDoor.label})`;
         }
         interactPrompt.classList.remove('hidden');
       } else {

@@ -3,8 +3,8 @@ import { CONFIG } from './config.js';
 
 /**
  * First-person controller with Pointer Lock, WASD + Shift sprint,
- * F hand-swap, mouse wheel right-hand item switch, T flashlight,
- * and smooth circle-vs-AABB collision.
+ * Left-Click = use Left-Hand item, Right-Click = use Right-Hand item,
+ * F = swap hands, Wheel = cycle right-hand item, T = flashlight.
  */
 export class PlayerController {
   constructor(camera, domElement, callbacks = {}) {
@@ -126,10 +126,12 @@ export class PlayerController {
     window.addEventListener('mousedown', (e) => {
       if (!this.isLocked) return;
       if (e.button === 0) {
-        if (this.callbacks.onPrimaryAction) this.callbacks.onPrimaryAction();
+        // Left-click uses Left-Hand item
+        if (this.callbacks.onUseLeftHand) this.callbacks.onUseLeftHand();
       } else if (e.button === 2) {
+        // Right-click uses Right-Hand item
         e.preventDefault();
-        if (this.callbacks.onSecondaryAction) this.callbacks.onSecondaryAction();
+        if (this.callbacks.onUseRightHand) this.callbacks.onUseRightHand();
       }
     });
 

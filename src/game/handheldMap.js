@@ -2,17 +2,17 @@ import * as THREE from 'three';
 import { CONFIG } from './config.js';
 
 export const ITEM_DEFS = [
-  { id: 'keycard', name: '权限门卡', short: '门卡', hint: 'E / 左键刷卡开门' },
-  { id: 'camcorder', name: '废土录像机', short: '录像机', hint: '右键举起查看辐射花屏' },
-  { id: 'map', name: '8×12 战术地图', short: '地图', hint: '右键 / M 举起地图' },
+  { id: 'keycard', name: '权限门卡', short: '门卡', hint: '对应鼠标键刷卡开门' },
+  { id: 'camcorder', name: '废土录像机', short: '录像机', hint: '对应鼠标键举起看花屏' },
+  { id: 'map', name: '8×12 战术地图', short: '地图', hint: '对应鼠标键举起地图' },
 ];
 
 /**
  * Dual-hand first-person 3D equipment viewmodel overlay:
- *  - Manages Left Hand (off-hand) and Right Hand (main-hand) slots
- *  - Supports F hand-swap animation, scroll-wheel right-hand item switching,
- *    keycard swipe animation, raised 8x12 tactical map, and raised Camcorder
- *    with real-time radiation static/glitch screen in the 8 rooms around a radiation source.
+ *  - Articulated human hands (skin fingers, fingerless tactical gloves, wrist cuff, sleeve)
+ *    with item-specific natural edge grips that never obstruct the map or camcorder screen
+ *  - Left-Click uses Left Hand item; Right-Click uses Right Hand item
+ *  - F swaps hands with crossing animation; Scroll Wheel cycles Right Hand item
  */
 export class HandheldMap {
   constructor() {
@@ -20,11 +20,41 @@ export class HandheldMap {
     this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.05, 10);
     this.camera.position.set(0, 0, 0);
 
-    const ambient = new THREE.AmbientLight(0xd9c3a3, 1.38);
+    const ambient = new THREE.AmbientLight(0xe0cbb0, 1.38);
     this.scene.add(ambient);
-    const keyLight = new THREE.DirectionalLight(0xffe0b2, 1.15);
-    keyLight.position.set(0.6, 1.1, 1.2);
+    const keyLight = new THREE.DirectionalLight(0xffe6c4, 1.25);
+    keyLight.position.set(0.6, 1.2, 1.4);
     this.scene.add(keyLight);
+    const fillLight = new THREE.DirectionalLight(0x9ab0c4, 0.35);
+    fillLight.position.set(-0.8, 0.2, 0.8);
+    this.scene.add(fillLight);
+
+    // Shared human hand & sleeve materials
+    this.skinMat = new THREE.MeshStandardMaterial({
+      color: 0xd5a482,
+      roughness: 0.72,
+      metalness: 0.02,
+    });
+    this.nailMat = new THREE.MeshStandardMaterial({
+      color: 0xe6c4ac,
+      roughness: 0.55,
+      metalness: 0.04,
+    });
+    this.gloveMat = new THREE.MeshStandardMaterial({
+      color: 0x332d27,
+      roughness: 0.9,
+      metalness: 0.06,
+    });
+    this.cuffMat = new THREE.MeshStandardMaterial({
+      color: 0x24201c,
+      roughness: 0.85,
+      metalness: 0.15,
+    });
+    this.sleeveMat = new THREE.MeshStandardMaterial({
+      color: 0x4c4639,
+      roughness: 0.95,
+      metalness: 0.02,
+    });
 
     // Dynamic 2D canvas for 8x12 tactical map
     this.canvas = document.createElement('canvas');
@@ -81,30 +111,134 @@ export class HandheldMap {
     this._attachModelsToHands();
   }
 
-  _buildHandMesh(side = 1) {
+  /**
+   * Builds an articulated human hand (palm in fingerless tactical glove,
+   * 4 skin-toned segmented fingers, articulated thumb, wrist cuff & forearm)
+   * positioned specifically to grip each item naturally without blocking its face.
+   */
+  _buildHumanHandForItem(itemId, side) {
     // side: -1 for left hand, +1 for right hand
-    const g = new THREE.Group();
-    const gloveMat = new THREE.MeshStandardMaterial({
-      color: 0x3a322b,
-      roughness: 0.94,
-      metalness: 0.05,
-    });
-    const sleeveMat = new THREE.MeshStandardMaterial({
-      color: 0x4b4338,
-      roughness: 0.96,
-      metalness: 0.02,
-    });
+    const root = new THREE.Group();
 
-    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.088, 0.046), gloveMat);
-    palm.position.set(side * 0.075, -0.07, -0.008);
-    palm.rotation.set(0.15, -side * 0.12, -side * 0.2);
-    g.add(palm);
+    const makeFinger = (len1, len2, radius, curl1, curl2) => {
+      const f = new THREE.Group();
+      const seg1 = new THREE.Mesh(
+        new THREE.CapsuleGeometry(radius, len1, 5, 8),
+        this.skinMat
+      );
+      seg1.position.y = len1 * 0.5;
+      f.add(seg1);
 
-    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.043, 0.34, 10), sleeveMat);
-    forearm.position.set(side * 0.14, -0.24, -0.05);
-    forearm.rotation.set(0.32, -side * 0.12, side * 0.35);
-    g.add(forearm);
-    return g;
+      const knuckle = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.05, 8, 8), this.skinMat);
+      knuckle.position.y = len1;
+      f.add(knuckle);
+
+      const joint2 = new THREE.Group();
+      joint2.position.y = len1;
+      joint2.rotation.x = curl2;
+      const seg2 = new THREE.Mesh(
+        new THREE.CapsuleGeometry(radius * 0.88, len2, 5, 8),
+        this.skinMat
+      );
+      seg2.position.y = len2 * 0.5;
+      joint2.add(seg2);
+      f.add(joint2);
+
+      f.rotation.x = curl1;
+      return f;
+    };
+
+    // Build base human hand assembly (origin at center of palm)
+    const hand = new THREE.Group();
+
+    // Rounded palm core (fingerless glove body)
+    const palm = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.072, 0.026), this.gloveMat);
+    hand.add(palm);
+
+    // Knuckle pad across top of palm
+    const knuckleBar = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.013, 0.052, 5, 8),
+      this.gloveMat
+    );
+    knuckleBar.rotation.z = Math.PI / 2;
+    knuckleBar.position.set(0, 0.036, 0.002);
+    hand.add(knuckleBar);
+
+    // 4 articulated fingers (index, middle, ring, pinky)
+    const fingerSpecs = [
+      { x: -side * 0.024, l1: 0.03, l2: 0.024, r: 0.0078, c1: 0.55, c2: 0.72 },
+      { x: -side * 0.008, l1: 0.034, l2: 0.026, r: 0.008, c1: 0.58, c2: 0.76 },
+      { x: side * 0.009, l1: 0.031, l2: 0.024, r: 0.0076, c1: 0.62, c2: 0.8 },
+      { x: side * 0.025, l1: 0.024, l2: 0.02, r: 0.0068, c1: 0.68, c2: 0.85 },
+    ];
+    for (const fs of fingerSpecs) {
+      const f = makeFinger(fs.l1, fs.l2, fs.r, fs.c1, fs.c2);
+      f.position.set(fs.x, 0.036, 0);
+      hand.add(f);
+    }
+
+    // Articulated human thumb (on inner side of hand, gripping forward)
+    const thumbBase = new THREE.Group();
+    thumbBase.position.set(-side * 0.034, -0.004, 0.008);
+    thumbBase.rotation.set(0.32, side * 0.42, side * 0.55);
+
+    const tSeg1 = new THREE.Mesh(new THREE.CapsuleGeometry(0.0095, 0.024, 5, 8), this.skinMat);
+    tSeg1.position.y = 0.014;
+    thumbBase.add(tSeg1);
+
+    const tTipGroup = new THREE.Group();
+    tTipGroup.position.y = 0.028;
+    tTipGroup.rotation.x = 0.35;
+    const tSeg2 = new THREE.Mesh(new THREE.CapsuleGeometry(0.0085, 0.02, 5, 8), this.skinMat);
+    tSeg2.position.y = 0.011;
+    tTipGroup.add(tSeg2);
+
+    const nail = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.011, 0.004), this.nailMat);
+    nail.position.set(0, 0.016, 0.007);
+    tTipGroup.add(nail);
+    thumbBase.add(tTipGroup);
+    hand.add(thumbBase);
+
+    // Human wrist (skin peeking slightly) + tactical strap cuff + forearm sleeve
+    const wrist = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.024, 0.026, 0.034, 12),
+      this.skinMat
+    );
+    wrist.position.set(0, -0.05, 0);
+    hand.add(wrist);
+
+    const cuff = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.029, 0.031, 0.028, 12),
+      this.cuffMat
+    );
+    cuff.position.set(0, -0.072, 0);
+    hand.add(cuff);
+
+    const forearm = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.032, 0.044, 0.32, 12),
+      this.sleeveMat
+    );
+    forearm.position.set(side * 0.018, -0.24, -0.015);
+    forearm.rotation.set(0.14, 0, -side * 0.1);
+    hand.add(forearm);
+
+    // Item-specific ergonomic grip placement so hand NEVER blocks map or camcorder screen
+    if (itemId === 'map') {
+      // Grip the outer-edge margin of the clipboard cleanly; thumb rests on outer bezel only
+      hand.position.set(side * 0.222, -0.055, -0.012);
+      hand.rotation.set(0.12, -side * 0.52, side * 0.22);
+    } else if (itemId === 'camcorder') {
+      // Wrap hand cleanly around the outer side grip of the camcorder (clear of LCD screen)
+      hand.position.set(side * 0.095, -0.048, 0.012);
+      hand.rotation.set(0.2, -side * 0.78, side * 0.16);
+    } else {
+      // Keycard: natural pinch at the lower-outer corner
+      hand.position.set(side * 0.068, -0.058, -0.014);
+      hand.rotation.set(0.18, -side * 0.38, side * 0.24);
+    }
+
+    root.add(hand);
+    return root;
   }
 
   _buildMapModel() {
@@ -227,11 +361,9 @@ export class HandheldMap {
       metalness: 0.1,
     });
 
-    // Main rugged camcorder housing
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.125, 0.22), bodyMat);
     group.add(body);
 
-    // Top carry handle
     const handleTop = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.022, 0.17), gripMat);
     handleTop.position.set(0, 0.095, -0.01);
     const handleFront = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.042, 0.024), gripMat);
@@ -240,13 +372,11 @@ export class HandheldMap {
     handleRear.position.set(0, 0.075, 0.062);
     group.add(handleTop, handleFront, handleRear);
 
-    // Front lens barrel
     const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.048, 0.07, 16), metalMat);
     lens.rotation.x = Math.PI / 2;
     lens.position.set(0, 0.005, -0.14);
     group.add(lens);
 
-    // Rear large LCD viewfinder screen bezel + live emissive screen facing player (+Z)
     const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.245, 0.158, 0.016), gripMat);
     bezel.position.set(0, 0.0, 0.114);
     group.add(bezel);
@@ -256,7 +386,6 @@ export class HandheldMap {
     screen.position.set(0, 0.0, 0.1235);
     group.add(screen);
 
-    // Blinking red REC LED
     this.recLedMat = new THREE.MeshStandardMaterial({
       color: 0xff3b2f,
       emissive: 0xff2418,
@@ -271,19 +400,16 @@ export class HandheldMap {
   }
 
   _attachModelsToHands() {
-    // Clear mounts
     while (this.leftMount.children.length > 0) this.leftMount.remove(this.leftMount.children[0]);
     while (this.rightMount.children.length > 0) this.rightMount.remove(this.rightMount.children[0]);
 
-    // Rebuild hands + attach current items
-    this.leftMount.add(this._buildHandMesh(-1));
-    this.rightMount.add(this._buildHandMesh(1));
-
     if (this.models[this.leftItem]) {
       this.leftMount.add(this.models[this.leftItem]);
+      this.leftMount.add(this._buildHumanHandForItem(this.leftItem, -1));
     }
     if (this.models[this.rightItem]) {
       this.rightMount.add(this.models[this.rightItem]);
+      this.rightMount.add(this._buildHumanHandForItem(this.rightItem, 1));
     }
   }
 
@@ -306,9 +432,6 @@ export class HandheldMap {
     );
   }
 
-  /**
-   * Press F: animated swap of Left Hand (off-hand) and Right Hand (main-hand).
-   */
   swapHands(onSwapped) {
     if (this.swapState.active || this.rightSwitchState.active) return false;
     this.raisedHand = null;
@@ -316,9 +439,6 @@ export class HandheldMap {
     return true;
   }
 
-  /**
-   * Mouse Wheel: cycles Right-Hand item across items not currently in Left Hand.
-   */
   cycleRightItem(dir = 1, onChanged) {
     if (this.swapState.active || this.rightSwitchState.active) return false;
     const pool = ITEM_DEFS.map((i) => i.id).filter((id) => id !== this.leftItem);
@@ -332,7 +452,6 @@ export class HandheldMap {
   selectRightItem(itemId, onChanged) {
     if (this.swapState.active || this.rightSwitchState.active) return false;
     if (itemId === this.rightItem) return false;
-    // If requested item is currently in left hand, perform a full F hand-swap instead!
     if (itemId === this.leftItem) {
       return this.swapHands(onChanged);
     }
@@ -348,29 +467,21 @@ export class HandheldMap {
   }
 
   /**
-   * Right-Click: raises/lowers the inspectable main-hand item (Camcorder or Map),
-   * or falls back to raising the off-hand inspectable item if main hand is Keycard.
+   * Raises/lowers a specific hand ('left' or 'right') when using its inspectable item (Map or Camcorder).
    */
-  toggleRaisePrimary() {
-    if (this.raisedHand) {
+  toggleRaiseHand(hand) {
+    if (this.raisedHand === hand) {
       this.raisedHand = null;
-      return;
-    }
-    if (this.rightItem === 'camcorder' || this.rightItem === 'map') {
-      this.raisedHand = 'right';
-    } else if (this.leftItem === 'map' || this.leftItem === 'camcorder') {
-      this.raisedHand = 'left';
+    } else {
+      this.raisedHand = hand;
     }
   }
 
-  /**
-   * M / Tab: specifically raises/lowers the Map if held in either hand.
-   */
   toggleRaiseMap() {
     if (this.leftItem === 'map') {
-      this.raisedHand = this.raisedHand === 'left' ? null : 'left';
+      this.toggleRaiseHand('left');
     } else if (this.rightItem === 'map') {
-      this.raisedHand = this.raisedHand === 'right' ? null : 'right';
+      this.toggleRaiseHand('right');
     }
   }
 
@@ -404,12 +515,7 @@ export class HandheldMap {
     this.camera.updateProjectionMatrix();
   }
 
-  /**
-   * Renders the Camcorder LCD screen with live VHS UI and radiation interference glitching
-   * whenever the player is inside a radiation source room or any of its 8 surrounding rooms.
-   */
   updateCamcorderScreen(elapsed, roomCode, radStatus) {
-    // Throttle canvas redraw to ~24fps for authentic VHS feel and high performance
     if (elapsed - this.lastCamScreenUpdate < 0.042) return;
     this.lastCamScreenUpdate = elapsed;
 
@@ -419,11 +525,9 @@ export class HandheldMap {
     const radLevel = radStatus ? radStatus.level : 0;
     const raised = this.isCamcorderRaised();
 
-    // Base dark olive night-vision CRT background
     ctx.fillStyle = radLevel > 0 ? '#111812' : '#0f1610';
     ctx.fillRect(0, 0, W, H);
 
-    // Subtle simulated camera viewfinder grid/frame
     ctx.strokeStyle = 'rgba(130, 210, 145, 0.16)';
     ctx.lineWidth = 1;
     for (let y = 0; y < H; y += 6) {
@@ -433,7 +537,6 @@ export class HandheldMap {
       ctx.stroke();
     }
 
-    // Center viewfinder brackets
     ctx.strokeStyle = radLevel > 0 ? 'rgba(235, 255, 130, 0.55)' : 'rgba(155, 235, 168, 0.55)';
     ctx.lineWidth = 2;
     const bx = W * 0.5;
@@ -453,7 +556,6 @@ export class HandheldMap {
     ctx.lineTo(bx + 28, by + 36);
     ctx.stroke();
 
-    // Top HUD: REC blink + room code + clock
     const blink = Math.floor(elapsed * 2) % 2 === 0;
     if (blink) {
       ctx.fillStyle = '#ff3b2f';
@@ -472,21 +574,18 @@ export class HandheldMap {
     const ss = String(secs % 60).padStart(2, '0');
     ctx.fillText(`CELL ${roomCode}  ${mm}:${ss}`, W - 20, 35);
 
-    // Signal waveform along bottom
     ctx.strokeStyle = radLevel > 0 ? '#d8ff4d' : '#63db7c';
     ctx.lineWidth = 2.2;
     ctx.beginPath();
     for (let x = 20; x < W - 20; x += 6) {
       const baseNoise = Math.sin(x * 0.08 + elapsed * 10) * 3;
-      const spike =
-        radLevel > 0 ? (Math.random() - 0.5) * (36 + radLevel * 54) : 0;
+      const spike = radLevel > 0 ? (Math.random() - 0.5) * (36 + radLevel * 54) : 0;
       const y = H - 56 + baseNoise + spike;
       if (x === 20) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
     ctx.stroke();
 
-    // Bottom status bar
     ctx.font = 'bold 18px Consolas, monospace';
     ctx.textAlign = 'left';
     if (radLevel === 0) {
@@ -500,31 +599,22 @@ export class HandheldMap {
       ctx.fillText('⚠ RAD INTERFERENCE DETECTED', 20, H - 18);
     }
 
-    // HEAVY RADIATION SCREEN GLITCH / 花屏 when inside 8 surrounding rooms or source room!
     if (radLevel > 0) {
       const power = raised ? radLevel : radLevel * 0.72;
-
-      // 1. Horizontal sync tear bands & RGB color corruption bars
       const barCount = Math.floor(8 + power * 18);
       for (let i = 0; i < barCount; i++) {
         const y = Math.random() * H;
         const h = 3 + Math.random() * (14 * power);
         const roll = Math.random();
-        if (roll < 0.32) {
-          ctx.fillStyle = `rgba(255, 40, 180, ${0.22 + Math.random() * 0.38})`;
-        } else if (roll < 0.64) {
-          ctx.fillStyle = `rgba(60, 255, 220, ${0.22 + Math.random() * 0.38})`;
-        } else if (roll < 0.85) {
-          ctx.fillStyle = `rgba(215, 255, 70, ${0.25 + Math.random() * 0.4})`;
-        } else {
-          ctx.fillStyle = `rgba(245, 245, 245, ${0.35 + Math.random() * 0.45})`;
-        }
+        if (roll < 0.32) ctx.fillStyle = `rgba(255, 40, 180, ${0.22 + Math.random() * 0.38})`;
+        else if (roll < 0.64) ctx.fillStyle = `rgba(60, 255, 220, ${0.22 + Math.random() * 0.38})`;
+        else if (roll < 0.85) ctx.fillStyle = `rgba(215, 255, 70, ${0.25 + Math.random() * 0.4})`;
+        else ctx.fillStyle = `rgba(245, 245, 245, ${0.35 + Math.random() * 0.45})`;
         const x = (Math.random() - 0.2) * W * 0.5;
         const w = W * (0.35 + Math.random() * 0.75);
         ctx.fillRect(x, y, w, h);
       }
 
-      // 2. Dense TV snow / static noise blocks (花屏雪花点)
       const snowCount = Math.floor(140 + power * 360);
       for (let i = 0; i < snowCount; i++) {
         const sx = Math.random() * W;
@@ -536,12 +626,10 @@ export class HandheldMap {
         ctx.fillRect(sx, sy, sw, sh);
       }
 
-      // 3. Rolling thick VHS tracking distortion band
       const bandY = ((elapsed * 140) % (H + 60)) - 30;
       ctx.fillStyle = 'rgba(220, 255, 210, 0.28)';
       ctx.fillRect(0, bandY, W, 18 + Math.random() * 18);
 
-      // 4. Center glitching warning banner
       if (Math.random() > 0.22) {
         const jitterX = (Math.random() - 0.5) * 14;
         const jitterY = (Math.random() - 0.5) * 10;
@@ -569,9 +657,6 @@ export class HandheldMap {
     this.camTexture.needsUpdate = true;
   }
 
-  /**
-   * Redraws the 8x12 wasteland tactical map onto the handheld clipboard canvas.
-   */
   redraw(layout, playerR, playerC, playerYaw, activeDoor = null) {
     const ctx = this.ctx;
     const W = this.canvas.width;
@@ -738,7 +823,6 @@ export class HandheldMap {
       }
     }
 
-    // In Full Blueprint Mode (G), draw subtle 3x3 dashed interference boxes around each radiation source
     if (this.revealAll && layout.radiationSources) {
       ctx.save();
       ctx.strokeStyle = 'rgba(72, 138, 18, 0.58)';
@@ -759,7 +843,6 @@ export class HandheldMap {
       ctx.restore();
     }
 
-    // Active single open door marker
     if (activeDoor) {
       const dx = originX + (activeDoor.cx / CONFIG.ROOM_SIZE) * cellSize;
       const dy = originY + (activeDoor.cz / CONFIG.ROOM_SIZE) * cellSize;
@@ -815,7 +898,6 @@ export class HandheldMap {
   }
 
   _getPoseForItem(itemId, side, raiseP) {
-    // side: -1 for left hand, +1 for right hand
     if (itemId === 'map') {
       return {
         x: THREE.MathUtils.lerp(side * 0.27, 0.0, raiseP),
@@ -836,7 +918,6 @@ export class HandheldMap {
         rz: THREE.MathUtils.lerp(side * 0.05, 0.0, raiseP),
       };
     }
-    // keycard
     return {
       x: side * 0.24,
       y: -0.185,
@@ -848,7 +929,6 @@ export class HandheldMap {
   }
 
   update(dt, moveSpeedRatio) {
-    // 1. Advance F hand-swap animation
     let swapDipY = 0;
     let swapCrossX = 0;
     let swapRoll = 0;
@@ -873,7 +953,6 @@ export class HandheldMap {
       }
     }
 
-    // 2. Advance right-hand scroll-switch animation
     let rightSwitchDipY = 0;
     let rightSwitchRotX = 0;
     if (this.rightSwitchState.active) {
@@ -894,13 +973,11 @@ export class HandheldMap {
       }
     }
 
-    // 3. Raise/lower smoothing
     const targetL = this.raisedHand === 'left' ? 1 : 0;
     const targetR = this.raisedHand === 'right' ? 1 : 0;
     this.raiseProgressLeft += (targetL - this.raiseProgressLeft) * Math.min(1, dt * 10);
     this.raiseProgressRight += (targetR - this.raiseProgressRight) * Math.min(1, dt * 10);
 
-    // 4. Sway & walking bob
     this.swayX += (0 - this.swayX) * Math.min(1, dt * 8);
     this.swayY += (0 - this.swayY) * Math.min(1, dt * 8);
 
@@ -912,7 +989,6 @@ export class HandheldMap {
     const bobX = Math.cos(this.bobTime * 0.5) * bobAmp;
     const bobY = Math.abs(Math.sin(this.bobTime)) * bobAmp;
 
-    // 5. Keycard swipe impulse
     if (this.swipeAnim > 0) {
       this.swipeAnim = Math.max(0, this.swipeAnim - dt * 3.4);
     }
@@ -928,11 +1004,9 @@ export class HandheldMap {
     const leftSwipe = this.leftItem === 'keycard' ? swipePulse : 0;
     const rightSwipe = this.rightItem === 'keycard' ? swipePulse : 0;
 
-    // Dip the non-raised hand out of the way when the other hand is raised
-    const leftClearDip = this.raiseProgressRight * -0.14;
-    const rightClearDip = this.raiseProgressLeft * -0.14;
+    const leftClearDip = this.raiseProgressRight * -0.18;
+    const rightClearDip = this.raiseProgressLeft * -0.18;
 
-    // Apply Left Hand pose
     const poseL = this._getPoseForItem(this.leftItem, -1, this.raiseProgressLeft);
     this.leftMount.position.set(
       poseL.x + swapCrossX + leftSwipe * 0.13 + bobX + this.swayX,
@@ -945,7 +1019,6 @@ export class HandheldMap {
       poseL.rz - swapRoll + leftSwipe * 0.3
     );
 
-    // Apply Right Hand pose
     const poseR = this._getPoseForItem(this.rightItem, 1, this.raiseProgressRight);
     this.rightMount.position.set(
       poseR.x - swapCrossX - rightSwipe * 0.13 - bobX + this.swayX,
