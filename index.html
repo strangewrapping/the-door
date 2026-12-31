@@ -4,6 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>SECTOR 8×12 // 废土网格避难所</title>
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+    <link rel="icon" type="image/png" href="/icon.png" />
   </head>
   <body>
     <div id="app">
@@ -11,6 +13,93 @@
 
       <div id="vignette"></div>
       <div id="rad-flash"></div>
+      <div id="adrenaline-fx"></div>
+      <div id="suit-visor" class="hidden">
+        <!-- Layered industrial hazmat helmet visor shell, rubber gasket, cheek respirators & glare -->
+        <svg class="visor-svg" viewBox="0 0 1920 1080" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <radialGradient id="visor-glass-tint" cx="50%" cy="46%" r="64%">
+              <stop offset="0%" stop-color="#c6f5e8" stop-opacity="0.015" />
+              <stop offset="62%" stop-color="#4e8f80" stop-opacity="0.055" />
+              <stop offset="88%" stop-color="#19332d" stop-opacity="0.28" />
+              <stop offset="100%" stop-color="#0a1210" stop-opacity="0.62" />
+            </radialGradient>
+            <linearGradient id="visor-glare" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#dffcf4" stop-opacity="0.16" />
+              <stop offset="35%" stop-color="#dffcf4" stop-opacity="0.03" />
+              <stop offset="100%" stop-color="#dffcf4" stop-opacity="0" />
+            </linearGradient>
+            <linearGradient id="helmet-rubber" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stop-color="#1d221f" />
+              <stop offset="50%" stop-color="#121614" />
+              <stop offset="100%" stop-color="#0b0e0c" />
+            </linearGradient>
+            <mask id="visor-aperture-mask">
+              <rect x="0" y="0" width="1920" height="1080" fill="white" />
+              <!-- Curved ergonomic panoramic visor cutout -->
+              <path
+                d="M 210 64 Q 960 18 1710 64 Q 1862 76 1868 235 L 1868 795 Q 1862 948 1675 995 Q 1465 1038 1300 1005 Q 1125 972 960 972 Q 795 972 620 1005 Q 455 1038 245 995 Q 58 948 52 795 L 52 235 Q 58 76 210 64 Z"
+                fill="black"
+              />
+            </mask>
+          </defs>
+
+          <!-- Tinted curved polycarbonate glass -->
+          <rect x="0" y="0" width="1920" height="1080" fill="url(#visor-glass-tint)" />
+
+          <!-- Subtle diagonal polycarbonate lens glare -->
+          <path d="M 110 85 Q 560 40 940 72 L 720 265 Q 380 225 95 255 Z" fill="url(#visor-glare)" />
+          <path d="M 1490 92 Q 1720 110 1835 190 L 1785 280 Q 1660 205 1430 175 Z" fill="url(#visor-glare)" opacity="0.65" />
+
+          <!-- Damage crack overlays (toggled by suit durability) -->
+          <g id="visor-cracks-mid" class="hidden" stroke="rgba(218, 244, 236, 0.42)" stroke-width="2" fill="none">
+            <path d="M 1765 160 L 1660 225 L 1605 290 L 1545 315" />
+            <path d="M 1660 225 L 1695 300 L 1730 345" />
+            <path d="M 1605 290 L 1555 245" />
+          </g>
+          <g id="visor-cracks-crit" class="hidden" stroke="rgba(245, 212, 160, 0.56)" stroke-width="2.4" fill="none">
+            <path d="M 155 195 L 270 265 L 345 340 L 420 370" />
+            <path d="M 270 265 L 230 360 L 195 435" />
+            <path d="M 345 340 L 410 295" />
+            <path d="M 1695 300 L 1630 410 L 1575 470" />
+          </g>
+
+          <!-- Outer helmet rubberized shell with curved visor aperture -->
+          <rect x="0" y="0" width="1920" height="1080" fill="url(#helmet-rubber)" mask="url(#visor-aperture-mask)" />
+
+          <!-- Yellow-olive hazmat inner rubber seal rim -->
+          <path
+            d="M 210 64 Q 960 18 1710 64 Q 1862 76 1868 235 L 1868 795 Q 1862 948 1675 995 Q 1465 1038 1300 1005 Q 1125 972 960 972 Q 795 972 620 1005 Q 455 1038 245 995 Q 58 948 52 795 L 52 235 Q 58 76 210 64 Z"
+            fill="none"
+            stroke="rgba(186, 146, 46, 0.42)"
+            stroke-width="6"
+          />
+          <path
+            d="M 218 74 Q 960 28 1702 74 Q 1850 86 1856 240 L 1856 790 Q 1850 936 1668 983 Q 1465 1025 1300 993 Q 1125 960 960 960 Q 795 960 620 993 Q 455 1025 252 983 Q 70 936 64 790 L 64 240 Q 70 86 218 74 Z"
+            fill="none"
+            stroke="rgba(22, 30, 27, 0.85)"
+            stroke-width="10"
+          />
+
+          <!-- Sculpted lower-left & lower-right respirator canister housings -->
+          <g opacity="0.92">
+            <path d="M 0 850 Q 130 895 235 1005 L 265 1080 L 0 1080 Z" fill="#141816" stroke="#2c332f" stroke-width="3" />
+            <circle cx="96" cy="996" r="46" fill="#0d110f" stroke="#4f4834" stroke-width="4" />
+            <circle cx="96" cy="996" r="30" fill="none" stroke="#2b332f" stroke-width="5" stroke-dasharray="7 5" />
+            <path d="M 1920 850 Q 1790 895 1685 1005 L 1655 1080 L 1920 1080 Z" fill="#141816" stroke="#2c332f" stroke-width="3" />
+            <circle cx="1824" cy="996" r="46" fill="#0d110f" stroke="#4f4834" stroke-width="4" />
+            <circle cx="1824" cy="996" r="30" fill="none" stroke="#2b332f" stroke-width="5" stroke-dasharray="7 5" />
+          </g>
+
+          <!-- Top brow ridge bolts -->
+          <g fill="#3a3f3c" stroke="#181c1a" stroke-width="2">
+            <circle cx="620" cy="30" r="6" />
+            <circle cx="1300" cy="30" r="6" />
+          </g>
+        </svg>
+        <div class="visor-breath-fog"></div>
+        <div class="suit-visor-hud" id="suit-visor-hud">SEAL: PRESSURIZED // 防护耐久 100%</div>
+      </div>
       <canvas id="hurt-snow-canvas"></canvas>
 
       <!-- Minimal HUD -->
@@ -40,52 +129,151 @@
               <!-- Right Leg -->
               <path d="M43 76 L45 118 C45 121 41.5 123 38.5 121 L34.5 77 Z" />
             </svg>
-            <div class="bio-label" id="bio-status">正常 0/3</div>
+            <div class="bio-label" id="hp-status">生命 100</div>
+            <div class="bio-hp-track">
+              <div id="hp-bar"></div>
+            </div>
+            <div class="bio-label" id="bio-status">辐射 0%</div>
+            <div class="bio-dose-track">
+              <div id="bio-dose-bar"></div>
+            </div>
+            <div id="suit-panel-row" class="hidden">
+              <div class="bio-label suit-lbl" id="suit-status">防护 100%</div>
+              <div class="bio-suit-track">
+                <div id="suit-bar"></div>
+              </div>
+            </div>
           </div>
 
           <div id="hud-top-right">
+            <div class="hud-stat hud-fps-row">帧率 <span id="hud-fps" class="fps-good">-- FPS</span></div>
             <div class="hud-stat">已探索 <span id="hud-visited">1</span> / 96</div>
             <div class="hud-stat">布局种子 <span id="hud-seed">#0000</span></div>
             <div class="hud-stat">当前开门 <span id="hud-active-door">无 (全部密闭)</span></div>
+            <div class="hud-stat">辐射扩散 <span id="hud-spread-countdown">距下次扩散 5 房</span></div>
             <div class="hud-stat" id="hud-map-mode">地图: 探索迷雾 [G 切换全图]</div>
           </div>
         </div>
 
         <div id="crosshair"></div>
+        <div id="search-bar-wrap" class="hidden">
+          <svg class="search-ring-svg" viewBox="0 0 96 96" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="search-ring-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#3ac9d9" />
+                <stop offset="100%" stop-color="#7ff5b2" />
+              </linearGradient>
+            </defs>
+            <circle class="search-ring-bg" cx="48" cy="48" r="35" />
+            <circle class="search-ring-track" cx="48" cy="48" r="35" />
+            <circle id="search-bar-fill" class="search-ring-fill" cx="48" cy="48" r="35" />
+          </svg>
+          <div id="search-bar-label">正在搜索...</div>
+        </div>
         <div id="interact-prompt" class="hidden"></div>
-        <div id="sprint-badge" class="hidden">SPRINT // 疾跑中</div>
+        <div id="status-badges">
+          <div id="sprint-badge" class="hidden">SPRINT // 疾跑中</div>
+          <div id="adrenaline-badge" class="hidden">⚡ 肾上腺素 10.0s</div>
+          <div id="god-badge" class="hidden">🛡️ GOD MODE 无敌</div>
+        </div>
 
-        <!-- Bottom Equipment Hotbar -->
+        <!-- Bottom Dual-Hand Equipment Dock (No separate consumable hotkeys!) -->
         <div id="hotbar-wrap">
-          <div id="hotbar">
-            <div class="hotbar-slot" data-item="keycard">
-              <div class="slot-key">1</div>
-              <div class="slot-hand-badge"></div>
-              <div class="slot-icon">💳</div>
-              <div class="slot-name">权限门卡</div>
+          <div id="dual-hotbar">
+            <div class="hand-bar-group">
+              <div class="hand-bar-label">左手 <span>[左键使用]</span></div>
+              <div class="hand-slots-row" id="hud-left-slots"></div>
             </div>
-            <div class="hotbar-slot" data-item="camcorder">
-              <div class="slot-key">2</div>
-              <div class="slot-hand-badge"></div>
-              <div class="slot-icon">📹</div>
-              <div class="slot-name">废土录像机</div>
+            <div class="hand-bar-divider">
+              <div class="divider-pill"><b>F</b> 切手</div>
+              <div class="divider-pill accent"><b>Tab</b> 背包</div>
             </div>
-            <div class="hotbar-slot" data-item="map">
-              <div class="slot-key">3</div>
-              <div class="slot-hand-badge"></div>
-              <div class="slot-icon">🗺️</div>
-              <div class="slot-name">战术地图</div>
+            <div class="hand-bar-group">
+              <div class="hand-bar-label">右手 <span>[1-5 / 滚轮]</span></div>
+              <div class="hand-slots-row" id="hud-right-slots"></div>
             </div>
           </div>
           <div id="hud-bottom">
             <span><b>WASD+Shift</b> 移动/疾跑</span>
-            <span><b>左键</b> 用左手道具</span>
-            <span><b>右键</b> 用右手道具</span>
-            <span><b>滚轮</b> 切右手道具</span>
-            <span><b>F</b> 切主副手</span>
-            <span><b>T</b> 手电筒</span>
-            <span><b>G</b> 全图/迷雾</span>
-            <span><b>ESC</b> 设置</span>
+            <span><b>左/右键</b> 使用左/右手道具</span>
+            <span><b>E</b> 交互/搜刮</span>
+            <span><b>Tab / I</b> 战术背包</span>
+            <span><b>F</b> 换手</span>
+            <span><b>T</b> 手电</span>
+            <span><b>G</b> 全图</span>
+            <span><b>~ / F9</b> 控制台</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Industrial Tactical Pack / Inventory Modal (Tab or I) -->
+      <div id="inventory-modal" class="hidden">
+        <div class="inv-shell">
+          <div class="inv-header">
+            <div class="inv-title-group">
+              <span class="inv-kicker">SECTOR 8×12 // FIELD EQUIPMENT RIG</span>
+              <h2>战术背包与身体状态</h2>
+            </div>
+            <div class="inv-header-tips">
+              <span>拖拽调整左右手 · 电池拖到带电道具充电 · 药品拖到身体使用 · 右键快捷转入/卸下</span>
+              <button id="btn-close-inventory" type="button" class="mini-btn">关闭 [Tab / Esc]</button>
+            </div>
+          </div>
+
+          <div class="inv-body-grid">
+            <!-- Left Column: Bio-Status Drop Target -->
+            <div class="inv-panel inv-bio-col">
+              <div class="inv-sec-title">身体状态 // BIO-STATUS</div>
+              <div id="inv-body-drop" class="inv-body-drop">
+                <svg id="inv-bio-svg" viewBox="0 0 64 128" xmlns="http://www.w3.org/2000/svg">
+                  <circle cx="32" cy="17" r="10.5" />
+                  <rect x="27.5" y="27" width="9" height="6" rx="2" />
+                  <path d="M17 34 C17 32 21 31 32 31 C43 31 47 32 47 34 L44 72 C44 75 41 77 32 77 C23 77 20 75 20 72 Z" />
+                  <path d="M16 35 L9 67 C8.5 70 11 72 13.5 71 L19 46 Z" />
+                  <path d="M48 35 L55 67 C55.5 70 53 72 50.5 71 L45 46 Z" />
+                  <path d="M21 76 L19 118 C19 121 22.5 123 25.5 121 L29.5 77 Z" />
+                  <path d="M43 76 L45 118 C45 121 41.5 123 38.5 121 L34.5 77 Z" />
+                </svg>
+                <div id="inv-body-drop-hint" class="inv-body-drop-hint">拖入药品/针剂立即使用</div>
+              </div>
+
+              <div class="inv-vital-bars">
+                <div class="inv-vital-row">
+                  <div class="inv-vital-head"><span>生命值 HP</span><b id="inv-hp-val">100 / 100</b></div>
+                  <div class="inv-vital-track"><div id="inv-hp-fill" class="fill-hp"></div></div>
+                </div>
+                <div class="inv-vital-row">
+                  <div class="inv-vital-head"><span>辐射剂量 RAD</span><b id="inv-rad-val">0%</b></div>
+                  <div class="inv-vital-track"><div id="inv-rad-fill" class="fill-rad"></div></div>
+                </div>
+                <div class="inv-vital-row">
+                  <div class="inv-vital-head"><span>防护服耐久 SUIT</span><b id="inv-suit-val">未穿戴</b></div>
+                  <div class="inv-vital-track"><div id="inv-suit-fill" class="fill-suit"></div></div>
+                </div>
+              </div>
+              <div id="inv-buff-status" class="inv-buff-status">当前状态：正常</div>
+            </div>
+
+            <!-- Center Column: Left-Hand & Right-Hand Lists -->
+            <div class="inv-panel inv-hands-col">
+              <div class="inv-sec-title">左手槽位 // LEFT HAND <small>[单槽位 · 左键使用]</small></div>
+              <div id="inv-left-list" class="inv-hand-list"></div>
+
+              <div class="inv-sec-title" style="margin-top: 14px">右手物品栏 // RIGHT HAND <small>[右键使用 · 1-5 / 滚轮]</small></div>
+              <div id="inv-right-list" class="inv-hand-list"></div>
+            </div>
+
+            <!-- Right Column: Tactical Cargo Grid -->
+            <div class="inv-panel inv-bag-col">
+              <div class="inv-sec-title">战术背包 // CARGO GRID <small>[4×4 储物格]</small></div>
+              <div id="inv-bag-grid" class="inv-bag-grid"></div>
+            </div>
+          </div>
+
+          <div class="inv-footer">
+            <div id="inv-inspector" class="inv-inspector">
+              悬停或拖拽任意物品查看详情 · 将「应急电池」拖到录像机上充能，将「绷带/抗辐射针/肾上腺素」拖到身体状态上直接使用。
+            </div>
           </div>
         </div>
       </div>
@@ -93,19 +281,19 @@
       <!-- Start / Pause & Settings Overlay -->
       <div id="overlay">
         <div class="panel">
-          <div class="panel-kicker">POST-APOCALYPTIC FACILITY // PROTOTYPE 0.6</div>
+          <div class="panel-kicker">POST-APOCALYPTIC FACILITY // SECTOR 8×12</div>
           <h1>SECTOR 8×12</h1>
           <p class="panel-desc">
-            96 间 16m×16m 封闭废土舱室，起点至单门出口存在明确无辐射安全主路线。部分舱室天花板存在泄漏强辐射绿光的巨型裂缝；设施内设有双层门<b>安全屋（SAFE）</b>，屋内先开联通门侦查、透明隔离门可完全阻挡辐射，确认安全后再刷开透明门通行。
+            96 间 16m×16m 封闭废土舱室，全设施实行单门权限控制并存在 1 真 2 假出口。原生辐射裂缝会沿气密门缓慢蔓延轻度污染，可用<b>正压封堵罐</b>清除并阻断；双层门<b>安全屋（SAFE）</b>的透明隔离门可完全阻挡辐射与炮塔视线，确认安全后再通行。
           </p>
 
           <div class="panel-grid">
             <div><kbd>左键</kbd> 使用左手道具</div>
             <div><kbd>右键</kbd> 使用右手道具</div>
-            <div><kbd>滚轮</kbd> / <kbd>1-3</kbd> 切换右手道具</div>
-            <div><kbd>F</kbd> 切换主副手（带动作）</div>
+            <div><kbd>滚轮</kbd> / <kbd>1-5</kbd> 切换右手道具</div>
+            <div><kbd>F</kbd> 切换主副手 · <kbd>Tab</kbd> 背包</div>
             <div><kbd>WASD</kbd> + <kbd>Shift</kbd> 移动与疾跑</div>
-            <div><kbd>T</kbd> 手电 · <kbd>G</kbd> 全图预览</div>
+            <div><kbd>E</kbd> 交互 · <kbd>T</kbd> 手电 · <kbd>G</kbd> 全图</div>
           </div>
 
           <div class="settings-box">
@@ -126,30 +314,109 @@
             <button id="btn-start" type="button">进入舱室</button>
             <button id="btn-regen" type="button" class="secondary">重随 8×12 布局</button>
           </div>
-          <div class="panel-foot" id="overlay-status">按 ESC 可随时打开设置与暂停 · 当前种子加载中...</div>
+          <div class="panel-foot" id="overlay-status">按 ESC 可随时暂停或返回探索 · 当前种子加载中...</div>
+          <div class="panel-telemetry-bar">
+            <span id="overlay-telemetry-summary">数据收集器：暂无历史对局</span>
+            <button id="btn-export-history" type="button" class="mini-btn">导出全部 JSON</button>
+          </div>
         </div>
       </div>
 
       <!-- Exit Reached Banner -->
       <div id="exit-banner" class="hidden">
-        <div class="exit-title">已抵达出口气闸 // SURFACE EXIT</div>
+        <div class="exit-title">已抵达地表出口楼梯 // SURFACE EXIT</div>
         <div class="exit-sub">你成功穿过了 8×12 废土避难所并避开了致命辐射！</div>
+        <div class="telemetry-card" id="exit-telemetry"></div>
+        <div class="telemetry-actions">
+          <button id="btn-copy-exit-telemetry" type="button" class="mini-btn">复制本局数据</button>
+          <button id="btn-export-exit-telemetry" type="button" class="mini-btn">导出历史 JSON</button>
+        </div>
         <div class="exit-actions">
           <button id="btn-continue" type="button">继续探索</button>
           <button id="btn-new-layout" type="button" class="secondary">生成新布局</button>
         </div>
       </div>
 
-      <!-- Radiation Game Over Banner -->
+      <!-- Radiation / Combat Game Over Banner -->
       <div id="gameover-banner" class="hidden">
-        <div class="gameover-title">☢ 辐射致死 // GAME OVER</div>
-        <div class="gameover-sub">
-          你已累计遭受 3 次强辐射暴露，生命体征归零。请利用录像机在辐射源周围 8 格的花屏警告提前绕行。
+        <div class="gameover-title" id="gameover-title">☢ 辐射剂量超标 // GAME OVER</div>
+        <div class="gameover-sub" id="gameover-sub">
+          你的累计辐射剂量已达到 100%，生命体征归零。请合理利用录像机探测、搜刮实验室电池与抗辐射针，并在穿越辐射舱室时疾跑冲刺。
+        </div>
+        <div class="telemetry-card" id="gameover-telemetry"></div>
+        <div class="telemetry-actions">
+          <button id="btn-copy-gameover-telemetry" type="button" class="mini-btn">复制本局数据</button>
+          <button id="btn-export-gameover-telemetry" type="button" class="mini-btn">导出历史 JSON</button>
         </div>
         <div class="exit-actions">
           <button id="btn-retry-same" type="button">同布局重试</button>
           <button id="btn-retry-new" type="button" class="secondary">生成新布局重开</button>
         </div>
+      </div>
+      <!-- Developer Test Console (~ or F9) -->
+      <div id="dev-console" class="hidden">
+        <div class="console-header">
+          <span>DEV CONSOLE // 调试控制台（按 ~ 或 F9 关闭）</span>
+          <button id="btn-close-console" type="button" class="mini-btn">关闭并继续</button>
+        </div>
+        <div class="console-quick-row">
+          <button type="button" class="mini-btn console-cmd-btn" data-cmd="god">切换无敌</button>
+          <button type="button" class="mini-btn console-cmd-btn" data-cmd="radroom">切换本房辐射源</button>
+          <button type="button" class="mini-btn console-cmd-btn" data-cmd="heal">满血清辐射满电</button>
+          <button type="button" class="mini-btn console-cmd-btn" data-cmd="reveal">切换全图视野</button>
+        </div>
+        <div class="console-dropdown-row">
+          <div class="console-select-group">
+            <select id="console-select-room" class="console-select" aria-label="选择房间类型">
+              <option value="SAFE">安全屋 (SAFE)</option>
+              <option value="CCTV">安保监控室 (CCTV)</option>
+              <option value="POWER">配电室 (POWER)</option>
+              <option value="STERILIZE">杀菌净化室 (STERILIZE)</option>
+              <option value="VAULT">高危保险库 (VAULT)</option>
+              <option value="TOYROOM">废弃玩具屋 (TOYROOM)</option>
+              <option value="BUNKER">标准隔离舱 (BUNKER)</option>
+              <option value="STORAGE">废弃物资舱 (STORAGE)</option>
+              <option value="UTILITY">管线检修舱 (UTILITY)</option>
+              <option value="BLACKOUT">失电废墟舱 (BLACKOUT)</option>
+            </select>
+            <button id="btn-console-setroom" type="button" class="mini-btn">改当前房型</button>
+          </div>
+          <div class="console-select-group">
+            <select id="console-select-spawn" class="console-select" aria-label="选择生成物">
+              <option value="turret_sweep">旋转炮塔 (turret_sweep)</option>
+              <option value="turret_sound">听声炮塔 (turret_sound)</option>
+              <option value="crowbar">墙挂撬棍 (crowbar)</option>
+              <option value="suit">墙挂防护服 (suit)</option>
+              <option value="ball">橡胶小球 (ball)</option>
+              <option value="fragment">地图碎片 (fragment)</option>
+            </select>
+            <button id="btn-console-spawn" type="button" class="mini-btn">房内生成</button>
+          </div>
+          <div class="console-select-group">
+            <select id="console-select-give" class="console-select" aria-label="选择发放道具">
+              <option value="all">全套常用补给 (all)</option>
+              <option value="battery">应急电池 (battery)</option>
+              <option value="antirad">抗辐射针 (antirad)</option>
+              <option value="bandage">医用绷带 (bandage)</option>
+              <option value="adrenaline">肾上腺素 (adrenaline)</option>
+              <option value="decon_canister">正压封堵罐 (decon_canister)</option>
+              <option value="ball">橡胶小球 (ball)</option>
+              <option value="crowbar">重型撬棍 (crowbar)</option>
+              <option value="suit">防辐射防护服 (suit)</option>
+            </select>
+            <button id="btn-console-give" type="button" class="mini-btn">获取道具</button>
+          </div>
+        </div>
+        <div id="console-log"></div>
+        <form id="console-form">
+          <input
+            id="console-input"
+            type="text"
+            autocomplete="off"
+            placeholder="输入命令，例如: help | setroom VAULT | god | give crowbar | spawn suit | radroom on | tp C-07"
+          />
+          <button type="submit" class="mini-btn">执行</button>
+        </form>
       </div>
     </div>
 

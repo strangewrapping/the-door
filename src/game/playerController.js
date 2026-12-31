@@ -22,10 +22,21 @@ export class PlayerController {
 
     this.keys = new Set();
     this.isLocked = false;
+    this.lastUnlockTs = 0;
     this.isSprinting = false;
+    this.speedMult = 1.0;
+    this.sprintNoiseTimer = 0;
     this.headBobTimer = 0;
     this.moveSpeedRatio = 0;
+    this.strafeInput = 0;
+    this.strafeRoll = 0;
     this.lastWheelTs = 0;
+
+    // Lightweight tactile camera impulse (door thump, crowbar swing, turret flinch, vault unlock)
+    this.impulseStrength = 0;
+    this.impulseRoll = 0;
+    this.impulsePitch = 0;
+    this.impulsePhase = 0;
 
     // Radiation injury stagger / recoil animation state
     this.hurtTimer = 0;
@@ -47,6 +58,10 @@ export class PlayerController {
     this._bindEvents();
   }
 
+  setSpeedMultiplier(mult) {
+    this.speedMult = THREE.MathUtils.clamp(Number(mult) || 1.0, 0.4, 2.5);
+  }
+
   setSensitivityMultiplier(mult) {
     this.sensitivityMult = THREE.MathUtils.clamp(Number(mult) || 1.0, 0.2, 3.0);
   }
@@ -62,8 +77,12 @@ export class PlayerController {
 
   _bindEvents() {
     document.addEventListener('pointerlockchange', () => {
+      const wasLocked = this.isLocked;
       this.isLocked = document.pointerLockElement === this.domElement;
       if (!this.isLocked) {
+        if (wasLocked) {
+          this.lastUnlockTs = performance.now();
+        }
         this.keys.clear();
         this.isSprinting = false;
       }
@@ -89,17 +108,43 @@ export class PlayerController {
         if (!this.isLocked) return;
         e.preventDefault();
         const now = performance.now();
-        if (now - this.lastWheelTs < 140) return;
+        if (now - this.lastWheelTs < 120) return;
         this.lastWheelTs = now;
         const dir = e.deltaY > 0 ? 1 : -1;
-        if (this.callbacks.onScrollRightItem) {
-          this.callbacks.onScrollRightItem(dir);
-        }
+        if (this.callbacks.onScrollRightItem) this.callbacks.onScrollRightItem(dir);
       },
       { passive: false }
     );
 
     window.addEventListener('keydown', (e) => {
+      const tag = document.activeElement ? document.activeElement.tagName : '';
+      const typingInInput = tag === 'INPUT' || tag === 'TEXTAREA';
+
+      if (e.code === 'Escape') {
+        if (!this.isLocked && performance.now() - this.lastUnlockTs > 250) {
+          e.preventDefault();
+          if (document.activeElement && typeof document.activeElement.blur === 'function') {
+            document.activeElement.blur();
+          }
+          if (this.callbacks.onEscape) this.callbacks.onEscape();
+        }
+        return;
+      }
+
+      if (e.code === 'F9' || (e.code === 'Backquote' && !typingInInput)) {
+        e.preventDefault();
+        if (this.callbacks.onToggleConsole) this.callbacks.onToggleConsole();
+        return;
+      }
+
+      if ((e.code === 'Tab' || e.code === 'KeyI') && !typingInInput) {
+        e.preventDefault();
+        if (this.callbacks.onToggleInventory) this.callbacks.onToggleInventory();
+        return;
+      }
+
+      if (typingInInput) return;
+
       this.keys.add(e.code);
       if (!this.isLocked) return;
 
@@ -108,7 +153,7 @@ export class PlayerController {
       } else if (e.code === 'KeyT') {
         this.flashlightOn = !this.flashlightOn;
         this.flashlight.visible = this.flashlightOn;
-      } else if (e.code === 'KeyM' || e.code === 'Tab') {
+      } else if (e.code === 'KeyM') {
         e.preventDefault();
         if (this.callbacks.onToggleMap) this.callbacks.onToggleMap();
       } else if (e.code === 'KeyE') {
@@ -123,6 +168,10 @@ export class PlayerController {
         if (this.callbacks.onSelectHotbarSlot) this.callbacks.onSelectHotbarSlot(1);
       } else if (e.code === 'Digit3') {
         if (this.callbacks.onSelectHotbarSlot) this.callbacks.onSelectHotbarSlot(2);
+      } else if (e.code === 'Digit4') {
+        if (this.callbacks.onSelectHotbarSlot) this.callbacks.onSelectHotbarSlot(3);
+      } else if (e.code === 'Digit5') {
+        if (this.callbacks.onSelectHotbarSlot) this.callbacks.onSelectHotbarSlot(4);
       }
     });
 
@@ -148,7 +197,14 @@ export class PlayerController {
   }
 
   lock() {
-    this.domElement.requestPointerLock();
+    try {
+      const maybePromise = this.domElement.requestPointerLock();
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => {});
+      }
+    } catch {
+      // Ignore browser pointer lock cooldown rejections
+    }
   }
 
   unlock() {
@@ -166,7 +222,26 @@ export class PlayerController {
     this.hurtTimer = 0;
     this.knockbackVx = 0;
     this.knockbackVz = 0;
+    this.impulseStrength = 0;
+    this.impulseRoll = 0;
+    this.impulsePitch = 0;
+    this.strafeInput = 0;
+    this.strafeRoll = 0;
     this._syncCamera(0);
+  }
+
+  /**
+   * Triggers a non-blocking tactile camera jolt/tilt (door depressurization,
+   * crowbar impact, turret shot flinch, or vault mechanism unlock).
+   */
+  triggerCameraImpulse(strength = 0.3, rollSign = 0, pitchKick = 0) {
+    this.impulseStrength = Math.min(1.2, Math.max(this.impulseStrength, strength));
+    if (rollSign !== 0) {
+      this.impulseRoll = rollSign * Math.min(0.08, strength * 0.065);
+    } else {
+      this.impulseRoll = (Math.random() < 0.5 ? -1 : 1) * Math.min(0.045, strength * 0.032);
+    }
+    this.impulsePitch = THREE.MathUtils.clamp(this.impulsePitch + pitchKick, -0.09, 0.09);
   }
 
   /**
@@ -224,6 +299,9 @@ export class PlayerController {
 
     if (!this.isLocked) {
       this.moveSpeedRatio = 0;
+      this.strafeInput = 0;
+      this.strafeRoll += (0 - this.strafeRoll) * Math.min(1, dt * 8);
+      this.impulseStrength = Math.max(0, this.impulseStrength - dt * 4.5);
       this.isSprinting = false;
       this._updateFov(dt);
       this._syncCamera(0);
@@ -244,7 +322,17 @@ export class PlayerController {
     const moving = forward !== 0 || strafe !== 0;
     const shiftHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     this.isSprinting = moving && shiftHeld;
-    const speed = this.isSprinting ? CONFIG.SPRINT_SPEED : CONFIG.WALK_SPEED;
+    const speed = (this.isSprinting ? CONFIG.SPRINT_SPEED : CONFIG.WALK_SPEED) * this.speedMult;
+
+    if (this.isSprinting) {
+      this.sprintNoiseTimer -= dt;
+      if (this.sprintNoiseTimer <= 0) {
+        this.sprintNoiseTimer = 0.42;
+        if (this.callbacks.onSprintNoise) this.callbacks.onSprintNoise();
+      }
+    } else {
+      this.sprintNoiseTimer = 0;
+    }
 
     if (moving) {
       const len = Math.hypot(forward, strafe);
@@ -262,6 +350,23 @@ export class PlayerController {
       this.headBobTimer += dt * (this.isSprinting ? 14.0 : 8.5);
     } else {
       this.moveSpeedRatio = 0;
+    }
+
+    this.strafeInput = strafe;
+    const targetStrafeRoll = -strafe * (this.isSprinting ? 0.022 : 0.013);
+    this.strafeRoll += (targetStrafeRoll - this.strafeRoll) * Math.min(1, dt * 9.5);
+
+    if (this.impulseStrength > 0.001) {
+      this.impulsePhase += dt * 46;
+      const damp = Math.exp(-dt * 7.2);
+      this.impulseStrength *= damp;
+      this.impulseRoll *= damp;
+      this.impulsePitch *= damp;
+      if (this.impulseStrength < 0.004) {
+        this.impulseStrength = 0;
+        this.impulseRoll = 0;
+        this.impulsePitch = 0;
+      }
     }
 
     this._updateFov(dt);
@@ -298,16 +403,24 @@ export class PlayerController {
     let shakeX = 0;
     let shakeY = 0;
     let pitchJolt = 0;
-    let rollTilt = 0;
+    let rollTilt = this.strafeRoll;
+
+    if (this.impulseStrength > 0) {
+      const s = this.impulseStrength;
+      shakeX += Math.sin(this.impulsePhase * 1.3) * 0.028 * s;
+      shakeY += Math.cos(this.impulsePhase * 1.7) * 0.024 * s;
+      pitchJolt += this.impulsePitch;
+      rollTilt += this.impulseRoll;
+    }
 
     if (this.hurtTimer > 0) {
       const p = this.hurtTimer / this.hurtDuration; // 1 -> 0
       const env = p * p;
       const t = (this.hurtDuration - this.hurtTimer) * 32;
-      shakeX = (Math.sin(t * 1.7) + Math.cos(t * 2.9)) * 0.055 * env;
-      shakeY = Math.sin(t * 2.3) * 0.065 * env - Math.sin(p * Math.PI) * 0.16;
-      pitchJolt = Math.sin(p * Math.PI) * 0.17 + Math.sin(t * 1.9) * 0.045 * env;
-      rollTilt = this.hurtRollDir * (Math.sin(p * Math.PI) * 0.24 + Math.cos(t * 2.1) * 0.06 * env);
+      shakeX += (Math.sin(t * 1.7) + Math.cos(t * 2.9)) * 0.055 * env;
+      shakeY += Math.sin(t * 2.3) * 0.065 * env - Math.sin(p * Math.PI) * 0.16;
+      pitchJolt += Math.sin(p * Math.PI) * 0.17 + Math.sin(t * 1.9) * 0.045 * env;
+      rollTilt += this.hurtRollDir * (Math.sin(p * Math.PI) * 0.24 + Math.cos(t * 2.1) * 0.06 * env);
     }
 
     this.camera.position.set(

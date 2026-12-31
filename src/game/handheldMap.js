@@ -3,8 +3,9 @@ import { CONFIG } from './config.js';
 
 export const ITEM_DEFS = [
   { id: 'keycard', name: '权限门卡', short: '门卡', hint: '对应鼠标键刷卡开门' },
-  { id: 'camcorder', name: '废土录像机', short: '录像机', hint: '对应鼠标键举起看花屏' },
+  { id: 'camcorder', name: '废土录像机', short: '录像机', hint: '举起对准舱门靠花屏探测辐射', chargeable: true },
   { id: 'map', name: '8×12 战术地图', short: '地图', hint: '对应鼠标键举起地图' },
+  { id: 'crowbar', name: '撬棍', short: '撬棍', hint: '挥击破坏炮塔 / 极速撬开保险箱' },
 ];
 
 /**
@@ -76,6 +77,7 @@ export class HandheldMap {
     this.scene.add(this.rightMount);
 
     // Equipment state
+    this.ownedItems = new Set(['keycard', 'camcorder', 'map']);
     this.leftItem = 'map';
     this.rightItem = 'keycard';
     this.raisedHand = null; // null | 'left' | 'right'
@@ -87,6 +89,9 @@ export class HandheldMap {
     this.swapState = { active: false, progress: 0, swapped: false };
     this.rightSwitchState = { active: false, progress: 0, pendingItem: null };
     this.swipeAnim = 0;
+    this.crowbarSwingAnim = 0;
+    this.useAnimLeft = 0;
+    this.useAnimRight = 0;
     this.swipeFlashTimer = 0;
     this.cardLedMat = null;
     this.recLedMat = null;
@@ -94,13 +99,28 @@ export class HandheldMap {
     this.bobTime = 0;
     this.swayX = 0;
     this.swayY = 0;
-    this.lastCamScreenUpdate = 0;
+    this.swayRotY = 0;
+    this.swayRotX = 0;
+    this.strafeTilt = 0;
+    this.sprintCarry = 0;
+    this.lastCamScreenUpdate = -1;
 
-    // Build all 3 item meshes
+    // Camcorder battery state (0..100 float, drains smoothly at 1%/s only while raised)
+    this.camBattery = CONFIG.CAMCORDER_BATTERY_START ?? CONFIG.CAMCORDER_BATTERY_MAX;
+    this.camPoweredOn = false;
+
+    // Build all handheld tool & consumable 3D models
     this.models = {
       map: this._buildMapModel(),
       keycard: this._buildKeycardModel(),
       camcorder: this._buildCamcorderModel(),
+      crowbar: this._buildCrowbarModel(),
+      battery: this._buildBatteryModel(),
+      antirad: this._buildAntiradModel(),
+      bandage: this._buildBandageModel(),
+      adrenaline: this._buildAdrenalineModel(),
+      ball: this._buildBallModel(),
+      decon_canister: this._buildDeconCanisterModel(),
     };
 
     this._attachModelsToHands();
@@ -168,21 +188,35 @@ export class HandheldMap {
     thumbGroup.add(tTip);
     hand.add(thumbGroup);
 
-    // Tactical wrist cuff + tapered olive wasteland sleeve angled down-outward
+    // Hierarchical wrist joint anchored directly at palm base so palm, cuff, and forearm NEVER detach
+    const wristJoint = new THREE.Group();
+    wristJoint.position.set(0, -0.036, -0.003);
+    wristJoint.rotation.set(-0.22, 0, side * 0.14);
+
+    // Rounded wrist bridge sphere to seamlessly connect palm and cuff at all viewing angles
+    const wristBridge = new THREE.Mesh(
+      new THREE.SphereGeometry(0.027, 10, 8),
+      this.gloveMat
+    );
+    wristBridge.scale.set(1.0, 0.85, 0.72);
+    wristJoint.add(wristBridge);
+
+    // Tactical wrist cuff + tapered olive wasteland sleeve angled down-outward and back
     const cuff = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.025, 0.029, 0.036, 12),
+      new THREE.CylinderGeometry(0.026, 0.03, 0.044, 12),
       this.cuffMat
     );
-    cuff.position.set(side * 0.004, -0.052, -0.004);
-    hand.add(cuff);
+    cuff.position.set(0, -0.02, 0);
+    wristJoint.add(cuff);
 
     const forearm = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.03, 0.043, 0.32, 12),
+      new THREE.CylinderGeometry(0.029, 0.043, 0.34, 12),
       this.sleeveMat
     );
-    forearm.position.set(side * 0.028, -0.215, -0.025);
-    forearm.rotation.set(0.18, 0, -side * 0.14);
-    hand.add(forearm);
+    forearm.position.set(0, -0.185, 0);
+    wristJoint.add(forearm);
+
+    hand.add(wristJoint);
 
     // Item-specific ergonomic positioning (palm behind item, thumb on outer edge only)
     if (itemId === 'map') {
@@ -191,6 +225,15 @@ export class HandheldMap {
     } else if (itemId === 'camcorder') {
       hand.position.set(side * 0.095, -0.055, -0.008);
       hand.rotation.set(0.15, -side * 0.62, side * 0.12);
+    } else if (itemId === 'crowbar') {
+      hand.position.set(side * 0.02, -0.09, 0.01);
+      hand.rotation.set(0.28, -side * 0.25, side * 0.15);
+    } else if (itemId === 'ball') {
+      hand.position.set(side * 0.02, -0.055, -0.01);
+      hand.rotation.set(0.2, -side * 0.18, side * 0.12);
+    } else if (itemId === 'antirad' || itemId === 'adrenaline' || itemId === 'bandage' || itemId === 'battery') {
+      hand.position.set(side * 0.032, -0.065, -0.01);
+      hand.rotation.set(0.18, -side * 0.24, side * 0.14);
     } else {
       // Keycard: neat pinch at the lower-outer edge
       hand.position.set(side * 0.068, -0.058, -0.016);
@@ -238,38 +281,56 @@ export class HandheldMap {
     c.height = 160;
     const ctx = c.getContext('2d');
 
-    ctx.fillStyle = '#c89438';
+    // Matte obsidian-graphite industrial keycard with phosphor-amber header & metallic chip
+    ctx.fillStyle = '#181e22';
     ctx.fillRect(0, 0, 256, 160);
-    ctx.fillStyle = '#241e18';
+    ctx.fillStyle = '#0e1215';
     ctx.fillRect(0, 0, 256, 36);
-    ctx.fillRect(0, 126, 256, 34);
+    ctx.fillStyle = '#e5a445';
+    ctx.fillRect(0, 36, 256, 4);
 
-    ctx.fillStyle = '#e6ad42';
-    for (let x = -20; x < 276; x += 24) {
+    // Subtle brushed steel band + hazard footer
+    ctx.fillStyle = '#11161a';
+    ctx.fillRect(0, 128, 256, 32);
+    ctx.fillStyle = 'rgba(229, 164, 69, 0.78)';
+    for (let x = -20; x < 276; x += 22) {
       ctx.beginPath();
-      ctx.moveTo(x, 126);
-      ctx.lineTo(x + 12, 126);
-      ctx.lineTo(x, 160);
+      ctx.moveTo(x, 128);
+      ctx.lineTo(x + 10, 128);
+      ctx.lineTo(x - 2, 160);
       ctx.lineTo(x - 12, 160);
       ctx.closePath();
       ctx.fill();
     }
 
-    ctx.fillStyle = '#e6cb7a';
-    ctx.fillRect(22, 54, 42, 32);
-    ctx.strokeStyle = '#6b5320';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(22, 54, 42, 32);
+    // Gold contact chip
+    ctx.fillStyle = '#d4a34c';
+    ctx.fillRect(20, 56, 40, 30);
+    ctx.strokeStyle = '#3b2c12';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(20, 56, 40, 30);
+    ctx.beginPath();
+    ctx.moveTo(33, 56); ctx.lineTo(33, 86);
+    ctx.moveTo(47, 56); ctx.lineTo(47, 86);
+    ctx.moveTo(20, 71); ctx.lineTo(60, 71);
+    ctx.stroke();
 
-    ctx.fillStyle = '#f2e0be';
-    ctx.font = 'bold 16px Consolas, monospace';
-    ctx.fillText('SECTOR 8x12 PASS', 14, 23);
+    ctx.fillStyle = '#e4ecef';
+    ctx.font = 'bold 14px Consolas, monospace';
+    ctx.fillText('SECTOR 8x12 // ACCESS', 14, 23);
 
-    ctx.fillStyle = '#1f1812';
-    ctx.font = 'bold 18px Consolas, monospace';
-    ctx.fillText('KEYCARD // 01', 78, 68);
-    ctx.font = 'bold 13px Consolas, monospace';
-    ctx.fillText('SINGLE-DOOR LINK', 78, 92);
+    ctx.fillStyle = '#e5a445';
+    ctx.font = 'bold 17px Consolas, monospace';
+    ctx.fillText('KEYCARD // 01', 74, 70);
+    ctx.fillStyle = '#8fa3ad';
+    ctx.font = 'bold 11px Consolas, monospace';
+    ctx.fillText('SINGLE-DOOR AUTH', 74, 92);
+
+    // Micro barcode
+    ctx.fillStyle = 'rgba(210, 224, 232, 0.55)';
+    for (let bx = 74; bx < 230; bx += 6) {
+      ctx.fillRect(bx, 104, (bx % 12 === 0) ? 3 : 1.5, 14);
+    }
 
     const cardTex = new THREE.CanvasTexture(c);
     cardTex.colorSpace = THREE.SRGBColorSpace;
@@ -359,18 +420,218 @@ export class HandheldMap {
     return group;
   }
 
+  _buildCrowbarModel() {
+    const group = new THREE.Group();
+    const redMat = new THREE.MeshStandardMaterial({
+      color: 0xb82820,
+      roughness: 0.45,
+      metalness: 0.55,
+    });
+    const steelMat = new THREE.MeshStandardMaterial({
+      color: 0x9aa2a8,
+      roughness: 0.35,
+      metalness: 0.85,
+    });
+
+    // Main forged hexagonal-like shaft
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.44, 6), redMat);
+    shaft.position.set(0, 0.06, 0);
+    group.add(shaft);
+
+    // Upper curved pry hook (metallic polished tip)
+    const hook1 = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.075, 0.016), steelMat);
+    hook1.position.set(0, 0.295, -0.022);
+    hook1.rotation.x = -0.62;
+    group.add(hook1);
+
+    const hook2 = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.055, 0.012), steelMat);
+    hook2.position.set(0, 0.305, -0.068);
+    hook2.rotation.x = -1.65;
+    group.add(hook2);
+
+    // Lower chisel end
+    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.06, 0.01), steelMat);
+    tip.position.set(0, -0.175, 0.01);
+    tip.rotation.x = 0.28;
+    group.add(tip);
+
+    return group;
+  }
+
   _attachModelsToHands() {
     while (this.leftMount.children.length > 0) this.leftMount.remove(this.leftMount.children[0]);
     while (this.rightMount.children.length > 0) this.rightMount.remove(this.rightMount.children[0]);
 
-    if (this.models[this.leftItem]) {
+    if (this.leftItem && this.models[this.leftItem]) {
       this.leftMount.add(this.models[this.leftItem]);
       this.leftMount.add(this._buildHumanHandForItem(this.leftItem, -1));
     }
-    if (this.models[this.rightItem]) {
-      this.rightMount.add(this.models[this.rightItem]);
+    if (this.rightItem && this.models[this.rightItem]) {
+      const rightModel =
+        this.rightItem === this.leftItem
+          ? this.models[this.rightItem].clone()
+          : this.models[this.rightItem];
+      this.rightMount.add(rightModel);
       this.rightMount.add(this._buildHumanHandForItem(this.rightItem, 1));
     }
+  }
+
+  _buildBatteryModel() {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.032, 0.032, 0.105, 14),
+      new THREE.MeshStandardMaterial({ color: 0x2d3a2c, roughness: 0.55, metalness: 0.35 })
+    );
+    const band = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0335, 0.0335, 0.026, 14),
+      new THREE.MeshStandardMaterial({ color: 0xd99b2a, emissive: 0x4a2f08, emissiveIntensity: 0.45, roughness: 0.4 })
+    );
+    band.position.y = 0.018;
+    const cap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.014, 0.014, 0.014, 10),
+      new THREE.MeshStandardMaterial({ color: 0xb8bec2, roughness: 0.3, metalness: 0.85 })
+    );
+    cap.position.y = 0.058;
+    g.add(body, band, cap);
+    return g;
+  }
+
+  _buildAntiradModel() {
+    const g = new THREE.Group();
+    const barrel = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.018, 0.018, 0.12, 12),
+      new THREE.MeshStandardMaterial({ color: 0x243330, roughness: 0.45, metalness: 0.4 })
+    );
+    const fluid = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.015, 0.015, 0.065, 10),
+      new THREE.MeshStandardMaterial({ color: 0x58f0b8, emissive: 0x229968, emissiveIntensity: 0.85, roughness: 0.25 })
+    );
+    fluid.position.y = 0.008;
+    const tip = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.003, 0.006, 0.045, 8),
+      new THREE.MeshStandardMaterial({ color: 0xd8dfe3, roughness: 0.2, metalness: 0.9 })
+    );
+    tip.position.y = 0.082;
+    const plunger = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.022, 0.022, 0.012, 10),
+      new THREE.MeshStandardMaterial({ color: 0xc2352c, roughness: 0.5 })
+    );
+    plunger.position.y = -0.068;
+    g.add(barrel, fluid, tip, plunger);
+    g.rotation.z = -0.22;
+    return g;
+  }
+
+  _buildBandageModel() {
+    const g = new THREE.Group();
+    const roll = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.042, 0.042, 0.075, 16),
+      new THREE.MeshStandardMaterial({ color: 0xdcd5c5, roughness: 0.92, metalness: 0.02 })
+    );
+    roll.rotation.z = Math.PI / 2;
+    const strip = new THREE.Mesh(
+      new THREE.BoxGeometry(0.078, 0.018, 0.086),
+      new THREE.MeshStandardMaterial({ color: 0xb83028, roughness: 0.7 })
+    );
+    g.add(roll, strip);
+    return g;
+  }
+
+  _buildAdrenalineModel() {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.019, 0.019, 0.13, 12),
+      new THREE.MeshStandardMaterial({ color: 0xd9a124, roughness: 0.4, metalness: 0.35 })
+    );
+    const grip = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.021, 0.021, 0.055, 12),
+      new THREE.MeshStandardMaterial({ color: 0x22201d, roughness: 0.75 })
+    );
+    grip.position.y = -0.018;
+    const cap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.016, 0.019, 0.026, 10),
+      new THREE.MeshStandardMaterial({ color: 0xffe46b, emissive: 0x8f6c10, emissiveIntensity: 0.6, roughness: 0.3 })
+    );
+    cap.position.y = 0.072;
+    g.add(body, grip, cap);
+    g.rotation.z = -0.18;
+    return g;
+  }
+
+  _buildBallModel() {
+    const g = new THREE.Group();
+    const sphere = new THREE.Mesh(
+      new THREE.SphereGeometry(0.05, 16, 12),
+      new THREE.MeshStandardMaterial({
+        color: 0xff5a36,
+        emissive: 0x551808,
+        emissiveIntensity: 0.35,
+        roughness: 0.35,
+        metalness: 0.08,
+      })
+    );
+    const stripe = new THREE.Mesh(
+      new THREE.TorusGeometry(0.049, 0.005, 8, 20),
+      new THREE.MeshStandardMaterial({ color: 0xffd166, roughness: 0.4 })
+    );
+    g.add(sphere, stripe);
+    return g;
+  }
+
+  _buildDeconCanisterModel() {
+    const g = new THREE.Group();
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: 0x263138,
+      roughness: 0.42,
+      metalness: 0.68,
+    });
+    const cyanBandMat = new THREE.MeshStandardMaterial({
+      color: 0x59c4d4,
+      emissive: 0x1d7585,
+      emissiveIntensity: 0.9,
+      roughness: 0.25,
+      metalness: 0.3,
+    });
+    const brassMat = new THREE.MeshStandardMaterial({
+      color: 0xd4a448,
+      roughness: 0.38,
+      metalness: 0.78,
+    });
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.038, 0.145, 16), bodyMat);
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.036, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      bodyMat
+    );
+    dome.position.y = 0.072;
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.0375, 0.0375, 0.032, 16), cyanBandMat);
+    band.position.y = 0.015;
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.02, 12), brassMat);
+    collar.position.y = 0.105;
+    const nozzle = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.014, 0.042), brassMat);
+    nozzle.position.set(0, 0.118, -0.012);
+    const pinRing = new THREE.Mesh(new THREE.TorusGeometry(0.011, 0.0022, 8, 16), brassMat);
+    pinRing.position.set(0.022, 0.108, 0.006);
+    g.add(body, dome, band, collar, nozzle, pinRing);
+    return g;
+  }
+
+  /**
+   * Synchronizes both hands directly with InventoryManager's active left/right slots.
+   */
+  setEquippedHands(leftItemId, rightItemId) {
+    const nextL = leftItemId || null;
+    const nextR = rightItemId || null;
+    if (nextL === this.leftItem && nextR === this.rightItem) return;
+    if (this.raisedHand === 'left' && nextL !== this.leftItem) this.raisedHand = null;
+    if (this.raisedHand === 'right' && nextR !== this.rightItem) this.raisedHand = null;
+    this.leftItem = nextL;
+    this.rightItem = nextR;
+    this._attachModelsToHands();
+  }
+
+  triggerItemUseAnim(hand) {
+    if (hand === 'left') this.useAnimLeft = 1.0;
+    else this.useAnimRight = 1.0;
   }
 
   getEquippedState() {
@@ -385,11 +646,57 @@ export class HandheldMap {
     return this.leftItem === itemId || this.rightItem === itemId;
   }
 
+  resetOwnedItems() {
+    this.ownedItems = new Set(['keycard', 'camcorder', 'map']);
+    if (!this.ownedItems.has(this.leftItem)) this.leftItem = 'map';
+    if (!this.ownedItems.has(this.rightItem)) this.rightItem = 'keycard';
+    this.raisedHand = null;
+    this._attachModelsToHands();
+  }
+
+  getChargeableItemInHands() {
+    const chargeableIds = new Set(ITEM_DEFS.filter((d) => d.chargeable).map((d) => d.id));
+    if (chargeableIds.has(this.rightItem)) return this.rightItem;
+    if (chargeableIds.has(this.leftItem)) return this.leftItem;
+    return null;
+  }
+
+  rechargeEquippedItem(amount) {
+    const itemId = this.getChargeableItemInHands();
+    if (!itemId) return null;
+    if (itemId === 'camcorder') {
+      const res = this.rechargeCamcorderBattery(amount);
+      return { itemId, itemName: '废土录像机', ...res };
+    }
+    return null;
+  }
+
+  triggerCrowbarSwing() {
+    this.crowbarSwingAnim = 1.0;
+  }
+
   isCamcorderRaised() {
     return (
       (this.raisedHand === 'right' && this.rightItem === 'camcorder') ||
       (this.raisedHand === 'left' && this.leftItem === 'camcorder')
     );
+  }
+
+  getCamcorderBattery() {
+    return this.camBattery;
+  }
+
+  resetCamcorderBattery() {
+    this.camBattery = CONFIG.CAMCORDER_BATTERY_START ?? CONFIG.CAMCORDER_BATTERY_MAX;
+    this.camPoweredOn = false;
+    this.lastCamScreenUpdate = -1;
+  }
+
+  rechargeCamcorderBattery(amount) {
+    const before = this.camBattery;
+    this.camBattery = Math.min(CONFIG.CAMCORDER_BATTERY_MAX, this.camBattery + amount);
+    this.lastCamScreenUpdate = -1;
+    return { before, after: this.camBattery, gained: this.camBattery - before };
   }
 
   swapHands(onSwapped) {
@@ -399,42 +706,30 @@ export class HandheldMap {
     return true;
   }
 
-  cycleRightItem(dir = 1, onChanged) {
-    if (this.swapState.active || this.rightSwitchState.active) return false;
-    const pool = ITEM_DEFS.map((i) => i.id).filter((id) => id !== this.leftItem);
-    if (pool.length <= 1) return false;
-    const curIdx = pool.indexOf(this.rightItem);
-    const nextIdx = (curIdx + (dir >= 0 ? 1 : -1) + pool.length) % pool.length;
-    const nextItem = pool[nextIdx];
-    return this.selectRightItem(nextItem, onChanged);
-  }
-
-  selectRightItem(itemId, onChanged) {
-    if (this.swapState.active || this.rightSwitchState.active) return false;
-    if (itemId === this.rightItem) return false;
-    if (itemId === this.leftItem) {
-      return this.swapHands(onChanged);
-    }
-    if (this.raisedHand === 'right') this.raisedHand = null;
-    this.rightSwitchState = {
-      active: true,
-      progress: 0,
-      pendingItem: itemId,
-      swapped: false,
-      onChanged,
-    };
-    return true;
-  }
-
   /**
    * Raises/lowers a specific hand ('left' or 'right') when using its inspectable item (Map or Camcorder).
+   * Blocks raising the camcorder if its battery is depleted.
    */
   toggleRaiseHand(hand) {
     if (this.raisedHand === hand) {
       this.raisedHand = null;
-    } else {
-      this.raisedHand = hand;
+      this.lastCamScreenUpdate = -1;
+      return { raised: false, reason: null };
     }
+    const itemId = hand === 'left' ? this.leftItem : this.rightItem;
+    if (itemId === 'camcorder') {
+      if (this.camBattery <= 0) {
+        this.lastCamScreenUpdate = -1;
+        return { raised: false, reason: 'battery_empty' };
+      }
+      const startupCost = CONFIG.CAMCORDER_STARTUP_COST || 0;
+      if (startupCost > 0) {
+        this.camBattery = Math.max(0.1, this.camBattery - startupCost);
+      }
+    }
+    this.raisedHand = hand;
+    this.lastCamScreenUpdate = -1;
+    return { raised: true, reason: null };
   }
 
   toggleRaiseMap() {
@@ -466,8 +761,10 @@ export class HandheldMap {
   }
 
   addMouseSway(dx, dy) {
-    this.swayX = THREE.MathUtils.clamp(this.swayX - dx * 0.00018, -0.022, 0.022);
-    this.swayY = THREE.MathUtils.clamp(this.swayY + dy * 0.00018, -0.018, 0.018);
+    this.swayX = THREE.MathUtils.clamp(this.swayX - dx * 0.00022, -0.028, 0.028);
+    this.swayY = THREE.MathUtils.clamp(this.swayY + dy * 0.0002, -0.022, 0.022);
+    this.swayRotY = THREE.MathUtils.clamp(this.swayRotY - dx * 0.0014, -0.14, 0.14);
+    this.swayRotX = THREE.MathUtils.clamp(this.swayRotX - dy * 0.0011, -0.11, 0.11);
   }
 
   onResize(width, height) {
@@ -475,8 +772,47 @@ export class HandheldMap {
     this.camera.updateProjectionMatrix();
   }
 
+  _drawCamcorderBatteryGauge(ctx, x, y, w, h, elapsed, dimmed = false) {
+    const pct = Math.max(0, Math.min(100, this.camBattery));
+    const ratio = pct / 100;
+    const isCritical = pct <= 10;
+    const isLow = pct <= 25;
+    const blinkOff = isCritical && Math.floor(elapsed * 4) % 2 === 1;
+
+    let fillColor = '#63db7c';
+    if (pct <= 0) fillColor = '#ef4444';
+    else if (isCritical) fillColor = '#ff4b3e';
+    else if (isLow) fillColor = '#f5b841';
+
+    ctx.save();
+    if (dimmed) ctx.globalAlpha = 0.55;
+
+    // Battery body outline + terminal nub
+    ctx.strokeStyle = isCritical && !dimmed ? '#ff6b60' : 'rgba(180, 235, 190, 0.72)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, w, h);
+    ctx.fillStyle = ctx.strokeStyle;
+    ctx.fillRect(x + w, y + h * 0.28, 4, h * 0.44);
+
+    // Smooth continuous inner fill bar (driven directly by float ratio)
+    const innerPad = 3;
+    const maxFillW = Math.max(0, w - innerPad * 2);
+    const fillW = maxFillW * ratio;
+    if (fillW > 0.2 && !blinkOff) {
+      ctx.fillStyle = fillColor;
+      ctx.fillRect(x + innerPad, y + innerPad, fillW, h - innerPad * 2);
+    }
+
+    // Percentage text to the left of the battery icon
+    ctx.font = 'bold 17px Consolas, monospace';
+    ctx.textAlign = 'right';
+    ctx.fillStyle = isCritical && !dimmed ? '#ff6b60' : isLow ? '#f5cf6e' : '#cfead4';
+    ctx.fillText(`${pct.toFixed(1)}%`, x - 8, y + h - 2);
+    ctx.restore();
+  }
+
   updateCamcorderScreen(elapsed, roomCode, radStatus) {
-    if (elapsed - this.lastCamScreenUpdate < 0.042) return;
+    if (this.lastCamScreenUpdate >= 0 && elapsed - this.lastCamScreenUpdate < 0.042) return;
     this.lastCamScreenUpdate = elapsed;
 
     const ctx = this.camCtx;
@@ -484,7 +820,81 @@ export class HandheldMap {
     const H = this.camCanvas.height;
     const radLevel = radStatus ? radStatus.level : 0;
     const raised = this.isCamcorderRaised();
+    const battery = this.camBattery;
 
+    // 1. Battery Depleted: Dead screen
+    if (battery <= 0) {
+      ctx.fillStyle = '#080908';
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.strokeStyle = 'rgba(255, 80, 70, 0.08)';
+      ctx.lineWidth = 1;
+      for (let y = 0; y < H; y += 6) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(W, y);
+        ctx.stroke();
+      }
+
+      this._drawCamcorderBatteryGauge(ctx, W - 76, 18, 52, 18, elapsed, false);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = Math.floor(elapsed * 2.5) % 2 === 0 ? '#ef4444' : '#992828';
+      ctx.font = 'bold 30px Consolas, monospace';
+      ctx.fillText('NO BATTERY', W * 0.5, H * 0.48);
+      ctx.fillStyle = '#7a4444';
+      ctx.font = 'bold 17px Consolas, monospace';
+      ctx.fillText('VHS-RAD POWER OFF // 0.0%', W * 0.5, H * 0.62);
+
+      if (this.recLedMat) {
+        this.recLedMat.emissiveIntensity = 0.0;
+      }
+      this.camTexture.needsUpdate = true;
+      return;
+    }
+
+    // 2. Lowered (not raised): Standby mode — does NOT scan or consume battery
+    if (!raised) {
+      ctx.fillStyle = '#0b100c';
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.strokeStyle = 'rgba(120, 175, 130, 0.09)';
+      ctx.lineWidth = 1;
+      for (let y = 0; y < H; y += 6) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(W, y);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = 'rgba(155, 200, 165, 0.55)';
+      ctx.font = 'bold 19px Consolas, monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText('STBY  VHS-RAD', 22, 34);
+
+      this._drawCamcorderBatteryGauge(ctx, W - 76, 18, 52, 18, elapsed, true);
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(165, 215, 175, 0.62)';
+      ctx.font = 'bold 24px Consolas, monospace';
+      ctx.fillText('STANDBY // 待机节电', W * 0.5, H * 0.48);
+      ctx.fillStyle = 'rgba(130, 175, 140, 0.52)';
+      ctx.font = 'bold 16px Consolas, monospace';
+      ctx.fillText(`举起对准舱门探测 (开机 -${(CONFIG.CAMCORDER_STARTUP_COST || 0).toFixed(0)}% · -${CONFIG.CAMCORDER_DRAIN_PER_SEC.toFixed(1)}%/s)`, W * 0.5, H * 0.62);
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(135, 185, 145, 0.48)';
+      ctx.font = 'bold 16px Consolas, monospace';
+      ctx.fillText(`CELL ${roomCode}  |  SENSOR: IDLE`, 20, H - 18);
+
+      if (this.recLedMat) {
+        this.recLedMat.emissiveIntensity = 0.14;
+      }
+      this.camTexture.needsUpdate = true;
+      return;
+    }
+
+    // 3. Raised & Powered: Active radiation scanning mode (smoothly draining battery)
     ctx.fillStyle = radLevel > 0 ? '#111812' : '#0f1610';
     ctx.fillRect(0, 0, W, H);
 
@@ -528,11 +938,17 @@ export class HandheldMap {
     ctx.textAlign = 'left';
     ctx.fillText('REC  VHS-RAD', 44, 35);
 
+    // Smooth battery gauge on top-right
+    this._drawCamcorderBatteryGauge(ctx, W - 76, 18, 52, 18, elapsed, false);
+
+    // Room code & timer on second top-right line
+    ctx.fillStyle = '#b9e3c2';
+    ctx.font = 'bold 15px Consolas, monospace';
     ctx.textAlign = 'right';
     const secs = Math.floor(elapsed);
     const mm = String(Math.floor(secs / 60)).padStart(2, '0');
     const ss = String(secs % 60).padStart(2, '0');
-    ctx.fillText(`CELL ${roomCode}  ${mm}:${ss}`, W - 20, 35);
+    ctx.fillText(`CELL ${roomCode}  ${mm}:${ss}`, W - 20, 56);
 
     ctx.strokeStyle = radLevel > 0 ? '#d8ff4d' : '#63db7c';
     ctx.lineWidth = 2.2;
@@ -546,21 +962,52 @@ export class HandheldMap {
     }
     ctx.stroke();
 
+    const mode = radStatus ? radStatus.mode : 'NO_DOOR';
+    const targetCode = radStatus && radStatus.targetCode ? radStatus.targetCode : '';
+
     ctx.font = 'bold 18px Consolas, monospace';
     ctx.textAlign = 'left';
-    if (radLevel === 0) {
-      ctx.fillStyle = '#80e696';
-      ctx.fillText('SIGNAL: CLEAR  |  0.11 uSv/h', 20, H - 18);
-    } else if (radStatus.isSource) {
+    if (radStatus && radStatus.isSource) {
       ctx.fillStyle = '#ff5940';
       ctx.fillText('☢ CRITICAL RADIATION SOURCE!', 20, H - 18);
-    } else {
+    } else if (mode === 'INSIDE_CONTAM') {
+      ctx.fillStyle = '#c8e65a';
+      ctx.fillText('⚠ CONTAMINATED ZONE // SLOW DOSE', 20, H - 18);
+    } else if (mode === 'DOOR_RAD' && radLevel > 0) {
       ctx.fillStyle = '#f5e15b';
-      ctx.fillText('⚠ RAD INTERFERENCE DETECTED', 20, H - 18);
+      ctx.fillText(`⚠ DOOR ${targetCode} // RAD INTERFERENCE`, 20, H - 18);
+    } else if (mode === 'DOOR_CONTAM' && radLevel > 0) {
+      ctx.fillStyle = '#c8e65a';
+      ctx.fillText(`⚠ DOOR ${targetCode} // MILD CONTAMINATION`, 20, H - 18);
+    } else if (mode === 'DOOR_CLEAR') {
+      ctx.fillStyle = '#80e696';
+      ctx.fillText(`DOOR ${targetCode} // SIGNAL CLEAR`, 20, H - 18);
+    } else {
+      ctx.fillStyle = '#80c898';
+      ctx.fillText('AIM AT DOOR // 对准舱门探测', 20, H - 18);
+    }
+
+    if (mode === 'NO_DOOR' && radLevel === 0) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(160, 225, 175, 0.52)';
+      ctx.font = 'bold 16px Consolas, monospace';
+      ctx.fillText('NO DOOR LOCKED', W * 0.5, H * 0.5 + 56);
+    } else if (mode === 'DOOR_CLEAR' && radLevel === 0) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(128, 240, 155, 0.82)';
+      ctx.font = 'bold 18px Consolas, monospace';
+      ctx.fillText(`LOCK: ${targetCode} [SAFE]`, W * 0.5, H * 0.5 + 56);
+    }
+
+    if (battery <= 15 && Math.floor(elapsed * 3) % 2 === 0) {
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#ff5b4d';
+      ctx.font = 'bold 16px Consolas, monospace';
+      ctx.fillText('LOW BATT', W - 20, H - 18);
     }
 
     if (radLevel > 0) {
-      const power = raised ? radLevel : radLevel * 0.72;
+      const power = radLevel;
       const barCount = Math.floor(8 + power * 18);
       for (let i = 0; i < barCount; i++) {
         const y = Math.random() * H;
@@ -593,20 +1040,15 @@ export class HandheldMap {
       if (Math.random() > 0.22) {
         const jitterX = (Math.random() - 0.5) * 14;
         const jitterY = (Math.random() - 0.5) * 10;
-        ctx.font = 'bold 28px Consolas, monospace';
+        ctx.font = 'bold 26px Consolas, monospace';
         ctx.textAlign = 'center';
-        ctx.fillStyle = 'rgba(255, 45, 90, 0.8)';
-        ctx.fillText(
-          radStatus.isSource ? '☢ RAD OVERLOAD ☢' : '⚠ RADIATION NEARBY ⚠',
-          W * 0.5 + jitterX - 3,
-          H * 0.5 + jitterY
-        );
+        const warnText = radStatus.isSource
+          ? '☢ RAD OVERLOAD ☢'
+          : `⚠ ${targetCode || 'DOOR'} RADIATION ⚠`;
+        ctx.fillStyle = 'rgba(255, 45, 90, 0.82)';
+        ctx.fillText(warnText, W * 0.5 + jitterX - 3, H * 0.5 + jitterY);
         ctx.fillStyle = 'rgba(90, 255, 230, 0.88)';
-        ctx.fillText(
-          radStatus.isSource ? '☢ RAD OVERLOAD ☢' : '⚠ RADIATION NEARBY ⚠',
-          W * 0.5 + jitterX + 3,
-          H * 0.5 + jitterY
-        );
+        ctx.fillText(warnText, W * 0.5 + jitterX + 3, H * 0.5 + jitterY);
       }
     }
 
@@ -622,15 +1064,17 @@ export class HandheldMap {
     const W = this.canvas.width;
     const H = this.canvas.height;
 
+    // Dark slate-blueprint tactical folio (cohesive with Cold Brutalist UI)
     const bg = ctx.createLinearGradient(0, 0, W, H);
-    bg.addColorStop(0, '#cfc1a4');
-    bg.addColorStop(0.5, '#c2b291');
-    bg.addColorStop(1, '#b09e7d');
+    bg.addColorStop(0, '#161d21');
+    bg.addColorStop(0.5, '#12181c');
+    bg.addColorStop(1, '#0d1215');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
 
-    ctx.strokeStyle = 'rgba(72, 54, 34, 0.14)';
-    ctx.lineWidth = 3;
+    // Subtle technical crosshairs
+    ctx.strokeStyle = 'rgba(89, 196, 212, 0.08)';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(W * 0.5, 0);
     ctx.lineTo(W * 0.5, H);
@@ -638,31 +1082,34 @@ export class HandheldMap {
     ctx.lineTo(W, H * 0.52);
     ctx.stroke();
 
-    ctx.strokeStyle = '#33291f';
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(229, 164, 69, 0.45)';
+    ctx.lineWidth = 2.5;
     ctx.strokeRect(20, 20, W - 40, H - 40);
 
-    ctx.fillStyle = '#2b2219';
-    ctx.font = 'bold 28px Consolas, monospace';
+    ctx.fillStyle = '#e5a445';
+    ctx.fillRect(20, 20, 8, 58);
+
+    ctx.fillStyle = '#e4ecef';
+    ctx.font = 'bold 26px Consolas, monospace';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText('SECTOR 8×12 // TACTICAL GRID MAP', 42, 56);
+    ctx.fillText('SECTOR 8×12 // TACTICAL BLUEPRINT', 42, 52);
 
     const currentCell = layout.cells[playerR][playerC];
-    ctx.font = 'bold 22px Consolas, monospace';
+    ctx.font = 'bold 20px Consolas, monospace';
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#7a2b1a';
+    ctx.fillStyle = '#59c4d4';
     ctx.fillText(
-      `POS: ${currentCell.code}  |  SEED #${layout.seed}${this.revealAll ? ' [FULL]' : ''}`,
+      `POS ${currentCell.code}  |  SEED #${layout.seed}${this.revealAll ? ' [FULL]' : ''}`,
       W - 42,
-      56
+      52
     );
 
-    ctx.strokeStyle = 'rgba(43, 34, 25, 0.55)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(229, 164, 69, 0.28)';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(36, 82);
-    ctx.lineTo(W - 36, 82);
+    ctx.moveTo(36, 80);
+    ctx.lineTo(W - 36, 80);
     ctx.stroke();
 
     const padLeft = 82;
@@ -675,8 +1122,8 @@ export class HandheldMap {
     const originX = padLeft + (gridW - totalW) * 0.5;
     const originY = padTop + (gridH - totalH) * 0.5;
 
-    ctx.fillStyle = '#3c3024';
-    ctx.font = 'bold 18px Consolas, monospace';
+    ctx.fillStyle = '#7e939e';
+    ctx.font = 'bold 17px Consolas, monospace';
     ctx.textAlign = 'center';
     for (let c = 0; c < CONFIG.GRID_COLS; c++) {
       const cx = originX + (c + 0.5) * cellSize;
@@ -694,98 +1141,172 @@ export class HandheldMap {
         const cell = layout.cells[r][c];
         const x = originX + c * cellSize;
         const y = originY + r * cellSize;
-        const known = this.revealAll || cell.visited;
+        const fullyKnown = this.revealAll || cell.visited;
+        const cctvKnown = !fullyKnown && cell.cctvRevealed;
+        const intelOnly = !fullyKnown && !cctvKnown && cell.intelRevealed;
+        const radKnown = (fullyKnown && cell.hasRadiationSource) || (cctvKnown && cell.cctvRadKnown);
+        const contamKnown = fullyKnown && !cell.hasRadiationSource && Boolean(cell.radiationContaminated);
+        const sealKnown = fullyKnown && Boolean(cell.radiationSealed);
 
-        if (!known) {
-          ctx.fillStyle = 'rgba(78, 67, 52, 0.22)';
+        if (!fullyKnown && !cctvKnown && !intelOnly) {
+          ctx.fillStyle = 'rgba(30, 39, 44, 0.52)';
           ctx.fillRect(x + 2, y + 2, cellSize - 4, cellSize - 4);
-          ctx.strokeStyle = 'rgba(78, 67, 52, 0.35)';
-          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = 'rgba(84, 104, 114, 0.24)';
+          ctx.lineWidth = 1.2;
           ctx.strokeRect(x + 2, y + 2, cellSize - 4, cellSize - 4);
           continue;
         }
 
         if (r === playerR && c === playerC) {
-          ctx.fillStyle = 'rgba(206, 126, 44, 0.48)';
-        } else if (cell.hasRadiationSource) {
-          ctx.fillStyle = 'rgba(130, 198, 48, 0.42)';
+          ctx.fillStyle = 'rgba(229, 164, 69, 0.36)';
+        } else if (radKnown) {
+          ctx.fillStyle = 'rgba(123, 224, 74, 0.32)';
+        } else if (contamKnown) {
+          ctx.fillStyle = 'rgba(186, 214, 72, 0.25)';
+        } else if (sealKnown) {
+          ctx.fillStyle = 'rgba(64, 178, 198, 0.28)';
         } else if (cell.isSafeRoom || cell.archetype === 'SAFE') {
-          ctx.fillStyle = 'rgba(54, 178, 198, 0.44)';
+          ctx.fillStyle = 'rgba(89, 196, 212, 0.34)';
+        } else if (cell.archetype === 'POWER') {
+          ctx.fillStyle = 'rgba(229, 164, 69, 0.34)';
+        } else if (cell.archetype === 'STERILIZE') {
+          ctx.fillStyle = 'rgba(106, 224, 235, 0.34)';
+        } else if (cell.archetype === 'VAULT') {
+          ctx.fillStyle = 'rgba(224, 108, 58, 0.36)';
+        } else if (cell.archetype === 'TOYROOM') {
+          ctx.fillStyle = 'rgba(217, 136, 180, 0.34)';
+        } else if (cell.archetype === 'CCTV') {
+          ctx.fillStyle = 'rgba(89, 172, 232, 0.36)';
         } else if (cell.archetype === 'EXIT') {
-          ctx.fillStyle = 'rgba(54, 158, 86, 0.45)';
+          ctx.fillStyle = 'rgba(92, 224, 142, 0.34)';
+        } else if (cell.archetype === 'FALSE_EXIT' || cell.isFalseExit) {
+          ctx.fillStyle = 'rgba(224, 74, 58, 0.34)';
         } else if (cell.archetype === 'ENTRY') {
-          ctx.fillStyle = 'rgba(130, 112, 74, 0.42)';
+          ctx.fillStyle = 'rgba(155, 168, 176, 0.28)';
         } else if (cell.archetype === 'BLACKOUT') {
-          ctx.fillStyle = 'rgba(58, 46, 38, 0.42)';
+          ctx.fillStyle = 'rgba(38, 44, 48, 0.72)';
         } else {
-          ctx.fillStyle = 'rgba(235, 224, 199, 0.72)';
+          ctx.fillStyle = intelOnly || cctvKnown ? 'rgba(66, 82, 92, 0.44)' : 'rgba(54, 66, 74, 0.65)';
         }
         ctx.fillRect(x + 2, y + 2, cellSize - 4, cellSize - 4);
 
-        const doorGap = cellSize * 0.34;
-        const seg = (cellSize - doorGap) * 0.5;
-        ctx.strokeStyle = '#251d15';
-        ctx.lineWidth = 3.5;
+        if (contamKnown) {
+          ctx.strokeStyle = 'rgba(196, 226, 78, 0.78)';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([4, 3]);
+          ctx.strokeRect(x + 5, y + 5, cellSize - 10, cellSize - 10);
+          ctx.setLineDash([]);
+        } else if (sealKnown) {
+          ctx.strokeStyle = 'rgba(89, 196, 212, 0.92)';
+          ctx.lineWidth = 2.2;
+          ctx.strokeRect(x + 4, y + 4, cellSize - 8, cellSize - 8);
+          ctx.fillStyle = '#59c4d4';
+          ctx.font = 'bold 11px Consolas, monospace';
+          ctx.textAlign = 'right';
+          ctx.fillText('◆', x + cellSize - 5, y + 13);
+        }
 
-        ctx.beginPath();
-        if (cell.doors.N) {
-          ctx.moveTo(x, y);
-          ctx.lineTo(x + seg, y);
-          ctx.moveTo(x + cellSize - seg, y);
-          ctx.lineTo(x + cellSize, y);
+        if (intelOnly || cctvKnown) {
+          ctx.strokeStyle = cctvKnown ? 'rgba(89, 196, 212, 0.85)' : 'rgba(229, 164, 69, 0.68)';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([4, 3]);
+          ctx.strokeRect(x + 3, y + 3, cellSize - 6, cellSize - 6);
+          ctx.setLineDash([]);
         } else {
-          ctx.moveTo(x, y);
-          ctx.lineTo(x + cellSize, y);
-        }
-        if (cell.doors.S) {
-          ctx.moveTo(x, y + cellSize);
-          ctx.lineTo(x + seg, y + cellSize);
-          ctx.moveTo(x + cellSize - seg, y + cellSize);
-          ctx.lineTo(x + cellSize, y + cellSize);
-        } else {
-          ctx.moveTo(x, y + cellSize);
-          ctx.lineTo(x + cellSize, y + cellSize);
-        }
-        if (cell.doors.W) {
-          ctx.moveTo(x, y);
-          ctx.lineTo(x, y + seg);
-          ctx.moveTo(x, y + cellSize - seg);
-          ctx.lineTo(x, y + cellSize);
-        } else {
-          ctx.moveTo(x, y);
-          ctx.lineTo(x, y + cellSize);
-        }
-        if (cell.doors.E) {
-          ctx.moveTo(x + cellSize, y);
-          ctx.lineTo(x + cellSize, y + seg);
-          ctx.moveTo(x + cellSize, y + cellSize - seg);
-          ctx.lineTo(x + cellSize, y + cellSize);
-        } else {
-          ctx.moveTo(x + cellSize, y);
-          ctx.lineTo(x + cellSize, y + cellSize);
-        }
-        ctx.stroke();
+          const doorGap = cellSize * 0.34;
+          const seg = (cellSize - doorGap) * 0.5;
+          ctx.strokeStyle = '#9bb0bc';
+          ctx.lineWidth = 3.0;
 
+          ctx.beginPath();
+          if (cell.doors.N) {
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + seg, y);
+            ctx.moveTo(x + cellSize - seg, y);
+            ctx.lineTo(x + cellSize, y);
+          } else {
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + cellSize, y);
+          }
+          if (cell.doors.S) {
+            ctx.moveTo(x, y + cellSize);
+            ctx.lineTo(x + seg, y + cellSize);
+            ctx.moveTo(x + cellSize - seg, y + cellSize);
+            ctx.lineTo(x + cellSize, y + cellSize);
+          } else {
+            ctx.moveTo(x, y + cellSize);
+            ctx.lineTo(x + cellSize, y + cellSize);
+          }
+          if (cell.doors.W) {
+            ctx.moveTo(x, y);
+            ctx.lineTo(x, y + seg);
+            ctx.moveTo(x, y + cellSize - seg);
+            ctx.lineTo(x, y + cellSize);
+          } else {
+            ctx.moveTo(x, y);
+            ctx.lineTo(x, y + cellSize);
+          }
+          if (cell.doors.E) {
+            ctx.moveTo(x + cellSize, y);
+            ctx.lineTo(x + cellSize, y + seg);
+            ctx.moveTo(x + cellSize, y + cellSize - seg);
+            ctx.lineTo(x + cellSize, y + cellSize);
+          } else {
+            ctx.moveTo(x + cellSize, y);
+            ctx.lineTo(x + cellSize, y + cellSize);
+          }
+          ctx.stroke();
+        }
+
+        ctx.textAlign = 'center';
         if (cell.archetype === 'ENTRY') {
-          ctx.fillStyle = '#332619';
+          ctx.fillStyle = '#dce6ec';
           ctx.font = 'bold 14px Consolas, monospace';
-          ctx.textAlign = 'center';
           ctx.fillText('IN', x + cellSize * 0.5, y + cellSize * 0.5 + 1);
         } else if (cell.archetype === 'EXIT') {
-          ctx.fillStyle = '#114d23';
+          ctx.fillStyle = '#7ef5a8';
           ctx.font = 'bold 14px Consolas, monospace';
-          ctx.textAlign = 'center';
           ctx.fillText('EXIT', x + cellSize * 0.5, y + cellSize * 0.5 + 1);
-        } else if (cell.isSafeRoom || cell.archetype === 'SAFE') {
-          ctx.fillStyle = '#0d4e5c';
+        } else if (cell.archetype === 'FALSE_EXIT' || cell.isFalseExit) {
+          ctx.fillStyle = '#ff8c7a';
           ctx.font = 'bold 13px Consolas, monospace';
-          ctx.textAlign = 'center';
+          ctx.fillText('FAKE', x + cellSize * 0.5, y + cellSize * 0.5 + 1);
+        } else if (cell.isSafeRoom || cell.archetype === 'SAFE') {
+          ctx.fillStyle = '#8ef0ff';
+          ctx.font = 'bold 12px Consolas, monospace';
           ctx.fillText('SAFE', x + cellSize * 0.5, y + cellSize * 0.5 + 1);
-        } else if (cell.hasRadiationSource) {
-          ctx.fillStyle = '#244d0a';
+        } else if (cell.archetype === 'POWER') {
+          ctx.fillStyle = '#ffd57a';
+          ctx.font = 'bold 12px Consolas, monospace';
+          ctx.fillText(radKnown ? 'PWR☢' : 'PWR', x + cellSize * 0.5, y + cellSize * 0.5 + 1);
+        } else if (cell.archetype === 'STERILIZE') {
+          ctx.fillStyle = '#a0f6ff';
+          ctx.font = 'bold 11px Consolas, monospace';
+          ctx.fillText(radKnown ? 'DEC☢' : 'DECON', x + cellSize * 0.5, y + cellSize * 0.5 + 1);
+        } else if (cell.archetype === 'VAULT') {
+          ctx.fillStyle = '#ffb48a';
+          ctx.font = 'bold 11px Consolas, monospace';
+          ctx.fillText(radKnown ? 'VLT☢' : 'VAULT', x + cellSize * 0.5, y + cellSize * 0.5 + 1);
+        } else if (cell.archetype === 'TOYROOM') {
+          ctx.fillStyle = '#f5b8da';
+          ctx.font = 'bold 12px Consolas, monospace';
+          ctx.fillText(radKnown ? 'TOY☢' : 'TOY', x + cellSize * 0.5, y + cellSize * 0.5 + 1);
+        } else if (cell.archetype === 'CCTV') {
+          ctx.fillStyle = '#92d8ff';
+          ctx.font = 'bold 11px Consolas, monospace';
+          ctx.fillText(radKnown ? 'CAM☢' : 'CCTV', x + cellSize * 0.5, y + cellSize * 0.5 + 1);
+        } else if (radKnown) {
+          ctx.fillStyle = '#98ff5e';
           ctx.font = 'bold 20px Consolas, monospace';
-          ctx.textAlign = 'center';
           ctx.fillText('☢', x + cellSize * 0.5, y + cellSize * 0.5 + 1);
+        } else if (cctvKnown) {
+          ctx.fillStyle = '#82e4f5';
+          ctx.font = 'bold 11px Consolas, monospace';
+          ctx.fillText('CAM✓', x + cellSize * 0.5, y + cellSize * 0.5 + 1);
+        } else if (intelOnly) {
+          ctx.fillStyle = '#d4c8b0';
+          ctx.font = 'bold 11px Consolas, monospace';
+          ctx.fillText('INFO', x + cellSize * 0.5, y + cellSize * 0.5 + 1);
         }
       }
     }
@@ -839,18 +1360,44 @@ export class HandheldMap {
       ctx.stroke();
     }
 
-    if (!this.revealAll) {
-      const ex = originX + (layout.exit.c + 0.5) * cellSize;
-      const ey = originY + (layout.exit.r + 0.5) * cellSize;
-      ctx.strokeStyle = 'rgba(34, 128, 62, 0.72)';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(ex, ey, cellSize * 0.28, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(22, 108, 48, 0.85)';
-      ctx.font = 'bold 12px Consolas, monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText('EXIT', ex, ey + 1);
+    if (!this.revealAll && layout.exitCandidates) {
+      for (const cand of layout.exitCandidates) {
+        const candCell = layout.cells[cand.r][cand.c];
+        const ex = originX + (cand.c + 0.5) * cellSize;
+        const ey = originY + (cand.r + 0.5) * cellSize;
+        if ((candCell.visited && !cand.isReal) || cand.intelKnown === 'FAKE') {
+          // Ruled-out false exit marker
+          ctx.strokeStyle = 'rgba(165, 48, 34, 0.85)';
+          ctx.lineWidth = 2.6;
+          const r = cellSize * 0.24;
+          ctx.beginPath();
+          ctx.moveTo(ex - r, ey - r);
+          ctx.lineTo(ex + r, ey + r);
+          ctx.moveTo(ex + r, ey - r);
+          ctx.lineTo(ex - r, ey + r);
+          ctx.stroke();
+        } else if (cand.intelKnown === 'REAL') {
+          ctx.strokeStyle = 'rgba(22, 168, 72, 0.95)';
+          ctx.lineWidth = 3.0;
+          ctx.beginPath();
+          ctx.arc(ex, ey, cellSize * 0.31, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = '#0e6b2e';
+          ctx.font = 'bold 11px Consolas, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText('REAL!', ex, ey + 1);
+        } else {
+          ctx.strokeStyle = 'rgba(34, 128, 62, 0.76)';
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.arc(ex, ey, cellSize * 0.29, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(22, 108, 48, 0.9)';
+          ctx.font = 'bold 11px Consolas, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText('EXIT?', ex, ey + 1);
+        }
+      }
     }
 
     const px = originX + (playerC + 0.5) * cellSize;
@@ -902,6 +1449,16 @@ export class HandheldMap {
         rz: THREE.MathUtils.lerp(side * 0.05, 0.0, raiseP),
       };
     }
+    if (itemId === 'crowbar') {
+      return {
+        x: side * 0.26,
+        y: -0.17,
+        z: -0.45,
+        rx: -0.32,
+        ry: -side * 0.22,
+        rz: side * 0.24,
+      };
+    }
     return {
       x: side * 0.24,
       y: -0.185,
@@ -912,7 +1469,29 @@ export class HandheldMap {
     };
   }
 
-  update(dt, moveSpeedRatio) {
+  update(
+    dt,
+    moveSpeedRatio,
+    onCamBatteryEmpty = null,
+    drainActive = true,
+    strafeInput = 0,
+    isSprinting = false
+  ) {
+    // Smooth frame-rate-independent battery drain ONLY while camcorder is raised during active play
+    if (drainActive && this.isCamcorderRaised() && this.camBattery > 0) {
+      this.camPoweredOn = true;
+      this.camBattery = Math.max(0, this.camBattery - CONFIG.CAMCORDER_DRAIN_PER_SEC * dt);
+      if (this.camBattery <= 0) {
+        this.camBattery = 0;
+        this.camPoweredOn = false;
+        this.raisedHand = null;
+        this.lastCamScreenUpdate = -1;
+        if (onCamBatteryEmpty) onCamBatteryEmpty();
+      }
+    } else {
+      this.camPoweredOn = false;
+    }
+
     let swapDipY = 0;
     let swapCrossX = 0;
     let swapRoll = 0;
@@ -962,19 +1541,36 @@ export class HandheldMap {
     this.raiseProgressLeft += (targetL - this.raiseProgressLeft) * Math.min(1, dt * 10);
     this.raiseProgressRight += (targetR - this.raiseProgressRight) * Math.min(1, dt * 10);
 
-    this.swayX += (0 - this.swayX) * Math.min(1, dt * 8);
-    this.swayY += (0 - this.swayY) * Math.min(1, dt * 8);
+    this.swayX += (0 - this.swayX) * Math.min(1, dt * 7.5);
+    this.swayY += (0 - this.swayY) * Math.min(1, dt * 7.5);
+    this.swayRotY += (0 - this.swayRotY) * Math.min(1, dt * 8.0);
+    this.swayRotX += (0 - this.swayRotX) * Math.min(1, dt * 8.0);
+    const targetStrafeTilt = -strafeInput * 0.055;
+    this.strafeTilt += (targetStrafeTilt - this.strafeTilt) * Math.min(1, dt * 8.5);
+    const targetSprintCarry = isSprinting && this.raisedHand === null ? 1 : 0;
+    this.sprintCarry += (targetSprintCarry - this.sprintCarry) * Math.min(1, dt * 7.0);
 
     if (moveSpeedRatio > 0.05) {
-      this.bobTime += dt * (6.5 + moveSpeedRatio * 4.2);
+      this.bobTime += dt * (6.5 + moveSpeedRatio * 4.4);
     }
     const anyRaised = this.raisedHand !== null;
-    const bobAmp = moveSpeedRatio * (anyRaised ? 0.004 : 0.012);
+    const bobAmp = moveSpeedRatio * (anyRaised ? 0.0045 : 0.015);
     const bobX = Math.cos(this.bobTime * 0.5) * bobAmp;
     const bobY = Math.abs(Math.sin(this.bobTime)) * bobAmp;
+    const swayScaleL = this.raiseProgressLeft > 0.5 ? 0.42 : 1.0;
+    const swayScaleR = this.raiseProgressRight > 0.5 ? 0.42 : 1.0;
 
     if (this.swipeAnim > 0) {
       this.swipeAnim = Math.max(0, this.swipeAnim - dt * 3.4);
+    }
+    if (this.crowbarSwingAnim > 0) {
+      this.crowbarSwingAnim = Math.max(0, this.crowbarSwingAnim - dt * 4.2);
+    }
+    if (this.useAnimLeft > 0) {
+      this.useAnimLeft = Math.max(0, this.useAnimLeft - dt * 3.8);
+    }
+    if (this.useAnimRight > 0) {
+      this.useAnimRight = Math.max(0, this.useAnimRight - dt * 3.8);
     }
     if (this.swipeFlashTimer > 0) {
       this.swipeFlashTimer -= dt;
@@ -985,34 +1581,39 @@ export class HandheldMap {
       }
     }
     const swipePulse = Math.sin(this.swipeAnim * Math.PI);
+    const swingPulse = Math.sin(this.crowbarSwingAnim * Math.PI);
+    const usePulseL = Math.sin(this.useAnimLeft * Math.PI);
+    const usePulseR = Math.sin(this.useAnimRight * Math.PI);
     const leftSwipe = this.leftItem === 'keycard' ? swipePulse : 0;
     const rightSwipe = this.rightItem === 'keycard' ? swipePulse : 0;
+    const leftSwing = this.leftItem === 'crowbar' ? swingPulse : 0;
+    const rightSwing = this.rightItem === 'crowbar' ? swingPulse : 0;
 
     const leftClearDip = this.raiseProgressRight * -0.18;
     const rightClearDip = this.raiseProgressLeft * -0.18;
 
     const poseL = this._getPoseForItem(this.leftItem, -1, this.raiseProgressLeft);
     this.leftMount.position.set(
-      poseL.x + swapCrossX + leftSwipe * 0.13 + bobX + this.swayX,
-      poseL.y + swapDipY + leftClearDip + leftSwipe * 0.095 - bobY + this.swayY,
-      poseL.z - leftSwipe * 0.16
+      poseL.x + swapCrossX + leftSwipe * 0.13 + leftSwing * 0.18 + usePulseL * 0.08 + bobX + this.swayX * swayScaleL + this.sprintCarry * 0.018,
+      poseL.y + swapDipY + leftClearDip + leftSwipe * 0.095 - leftSwing * 0.04 + usePulseL * 0.08 - bobY + this.swayY * swayScaleL - this.sprintCarry * 0.022,
+      poseL.z - leftSwipe * 0.16 - leftSwing * 0.22 - usePulseL * 0.12
     );
     this.leftMount.rotation.set(
-      poseL.rx + leftSwipe * 0.35,
-      poseL.ry - leftSwipe * 0.25,
-      poseL.rz - swapRoll + leftSwipe * 0.3
+      poseL.rx + leftSwipe * 0.35 - leftSwing * 1.15 + usePulseL * 0.45 + this.swayRotX * swayScaleL - this.sprintCarry * 0.1,
+      poseL.ry - leftSwipe * 0.25 - leftSwing * 0.5 + this.swayRotY * swayScaleL - this.sprintCarry * 0.12,
+      poseL.rz - swapRoll + leftSwipe * 0.3 - leftSwing * 0.4 + this.strafeTilt * swayScaleL
     );
 
     const poseR = this._getPoseForItem(this.rightItem, 1, this.raiseProgressRight);
     this.rightMount.position.set(
-      poseR.x - swapCrossX - rightSwipe * 0.13 - bobX + this.swayX,
-      poseR.y + swapDipY + rightSwitchDipY + rightClearDip + rightSwipe * 0.095 - bobY + this.swayY,
-      poseR.z - rightSwipe * 0.16
+      poseR.x - swapCrossX - rightSwipe * 0.13 - rightSwing * 0.18 - usePulseR * 0.08 - bobX + this.swayX * swayScaleR - this.sprintCarry * 0.018,
+      poseR.y + swapDipY + rightSwitchDipY + rightClearDip + rightSwipe * 0.095 - rightSwing * 0.04 + usePulseR * 0.08 - bobY + this.swayY * swayScaleR - this.sprintCarry * 0.022,
+      poseR.z - rightSwipe * 0.16 - rightSwing * 0.22 - usePulseR * 0.12
     );
     this.rightMount.rotation.set(
-      poseR.rx + rightSwitchRotX + rightSwipe * 0.35,
-      poseR.ry + rightSwipe * 0.25,
-      poseR.rz + swapRoll - rightSwipe * 0.3
+      poseR.rx + rightSwitchRotX + rightSwipe * 0.35 - rightSwing * 1.15 + usePulseR * 0.45 + this.swayRotX * swayScaleR - this.sprintCarry * 0.1,
+      poseR.ry + rightSwipe * 0.25 + rightSwing * 0.5 + this.swayRotY * swayScaleR + this.sprintCarry * 0.12,
+      poseR.rz + swapRoll - rightSwipe * 0.3 + rightSwing * 0.4 + this.strafeTilt * swayScaleR
     );
   }
 }
